@@ -1,0 +1,2402 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>WebAR: IoT Mekatronika 3D | Edukasi & Monitoring Industri</title>
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- Google Fonts: Inter & JetBrains Mono -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+
+    <!-- Three.js r128 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- OrbitControls untuk navigasi kamera 3D mulus -->
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <!-- AR.js untuk Three.js (Marker Tracking) -->
+    <script src="https://raw.githack.com/AR-js-org/AR.js/master/three.js/build/ar-threex.js"></script>
+    <!-- html2canvas untuk Screenshot gabungan HUD + WebGL/Kamera -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+
+    <style>
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: 'Inter', sans-serif;
+            background-color: #f1f5f9;
+            color: #f8fafc;
+        }
+
+        /* Latar belakang 3D Studio Terang/Clean seperti referensi industri modern */
+        #studio-bg {
+            position: fixed;
+            inset: 0;
+            z-index: 0;
+            background: radial-gradient(circle at 42% 48%, #ffffff 0%, #f1f5f9 55%, #e2e8f0 100%);
+            transition: background 0.45s ease, opacity 0.45s ease;
+        }
+        #studio-bg.fault-bg {
+            background: radial-gradient(circle at 42% 48%, #fff1f2 0%, #ffe4e6 55%, #fecdd3 100%);
+        }
+
+        /* Video AR.js dari kamera */
+        video {
+            position: fixed !important;
+            top: 0 !important;
+            left: 0 !important;
+            width: 100vw !important;
+            height: 100vh !important;
+            object-fit: cover !important;
+            z-index: 1 !important;
+        }
+
+        /* Canvas Three.js */
+        #webgl-container {
+            position: fixed;
+            inset: 0;
+            z-index: 2;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* Lapisan Pin Label 3D */
+        #labels-container {
+            position: fixed;
+            inset: 0;
+            z-index: 4;
+            pointer-events: none;
+            overflow: hidden;
+        }
+
+        .pin-label {
+            position: absolute;
+            transform: translate(-50%, -100%);
+            background: rgba(15, 23, 42, 0.92);
+            backdrop-filter: blur(8px);
+            color: #f8fafc;
+            border: 1px solid rgba(56, 189, 248, 0.45);
+            border-radius: 9999px;
+            padding: 4px 11px 4px 8px;
+            font-size: 11px;
+            font-weight: 600;
+            white-space: nowrap;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            box-shadow: 0 6px 18px rgba(15, 23, 42, 0.25);
+            transition: opacity 0.2s ease, border-color 0.3s ease;
+        }
+        .pin-label::after {
+            content: "";
+            position: absolute;
+            bottom: -5px;
+            left: 50%;
+            transform: translateX(-50%);
+            border-width: 5px 5px 0;
+            border-style: solid;
+            border-color: rgba(15, 23, 42, 0.92) transparent transparent;
+        }
+        .pin-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background-color: #06b6d4;
+            box-shadow: 0 0 8px #06b6d4;
+        }
+        .pin-label.fault-pin {
+            border-color: rgba(239, 68, 68, 0.85);
+            background: rgba(69, 10, 10, 0.92);
+        }
+        .pin-label.fault-pin .pin-dot {
+            background-color: #ef4444;
+            box-shadow: 0 0 8px #ef4444;
+        }
+        .pin-label.active-pin {
+            border-color: #38bdf8;
+            box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.35), 0 8px 20px rgba(15, 23, 42, 0.35);
+        }
+
+        /* Kartu Popup Materi Detail Komponen saat Pin / Objek 3D Dipencet */
+        #component-detail-card {
+            position: fixed;
+            left: 16px;
+            bottom: 84px;
+            z-index: 35;
+            width: calc(100vw - 32px);
+            max-width: 440px;
+            background: rgba(18, 33, 45, 0.96);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(56, 189, 248, 0.28);
+            border-radius: 22px;
+            padding: 20px 22px;
+            box-shadow: 0 20px 45px rgba(2, 12, 27, 0.45);
+            transform: translateY(18px) scale(0.97);
+            opacity: 0;
+            pointer-events: none;
+            transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease, border-color 0.3s ease, background-color 0.3s ease;
+        }
+        #component-detail-card.open {
+            transform: translateY(0) scale(1);
+            opacity: 1;
+            pointer-events: auto;
+        }
+        #component-detail-card.fault-card {
+            background: rgba(55, 14, 22, 0.96);
+            border-color: rgba(239, 68, 68, 0.65);
+        }
+        @media (min-width: 640px) {
+            #component-detail-card {
+                left: 20px;
+                bottom: 88px;
+            }
+        }
+
+        /* Kartu UI Dark Slate Modern (Sesuai Referensi Screenshot) */
+        .ui-card {
+            background: rgba(23, 30, 46, 0.94);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(255, 255, 255, 0.09);
+            box-shadow: 0 12px 32px rgba(15, 23, 42, 0.24);
+            transition: border-color 0.35s ease, box-shadow 0.35s ease, background-color 0.35s ease;
+        }
+        .ui-card.fault-card {
+            background: rgba(55, 14, 22, 0.95);
+            border-color: rgba(239, 68, 68, 0.65);
+            box-shadow: 0 12px 35px rgba(220, 38, 38, 0.35);
+        }
+
+        .mono-num {
+            font-family: 'JetBrains Mono', monospace;
+        }
+
+        /* Custom Scrollbar untuk Sidebar */
+        .custom-scroll::-webkit-scrollbar {
+            width: 5px;
+        }
+        .custom-scroll::-webkit-scrollbar-track {
+            background: rgba(15, 23, 42, 0.3);
+            border-radius: 10px;
+        }
+        .custom-scroll::-webkit-scrollbar-thumb {
+            background: rgba(100, 116, 139, 0.5);
+            border-radius: 10px;
+        }
+        .custom-scroll::-webkit-scrollbar-thumb:hover {
+            background: rgba(148, 163, 184, 0.75);
+        }
+
+        /* Vignette Alarm Merah */
+        #alarm-vignette {
+            position: fixed;
+            inset: 0;
+            z-index: 3;
+            pointer-events: none;
+            box-shadow: inset 0 0 85px rgba(220, 38, 38, 0.55);
+            opacity: 0;
+            transition: opacity 0.35s ease;
+        }
+        #alarm-vignette.active {
+            opacity: 1;
+            animation: pulse-vig 1.1s infinite alternate;
+        }
+        @keyframes pulse-vig {
+            from { opacity: 0.45; }
+            to { opacity: 0.95; }
+        }
+
+        /* Flash Screenshot */
+        @keyframes camera-flash {
+            0% { opacity: 0.9; }
+            100% { opacity: 0; }
+        }
+        .flash-effect {
+            animation: camera-flash 0.4s ease-out forwards;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Background Studio 3D -->
+    <div id="studio-bg"></div>
+
+    <!-- Vignette Merah Darurat -->
+    <div id="alarm-vignette"></div>
+
+    <!-- Canvas WebGL Three.js / AR.js -->
+    <div id="webgl-container"></div>
+
+    <!-- Container Label Pin 3D Proyeksi Layar -->
+    <div id="labels-container"></div>
+
+    <!-- Kartu Materi Detail Komponen saat Pin / Objek 3D Dipencet -->
+    <div id="component-detail-card" role="dialog" aria-live="polite" aria-labelledby="comp-detail-title">
+        <div class="flex items-start justify-between gap-3">
+            <div id="comp-detail-category" class="text-[11px] font-extrabold uppercase tracking-wider text-cyan-400">
+                AKTUATOR PENGGERAK
+            </div>
+            <button type="button" onclick="closeComponentDetail()" aria-label="Tutup materi komponen"
+                class="w-9 h-9 rounded-full bg-slate-800/80 hover:bg-slate-700 active:scale-95 text-slate-300 hover:text-white flex items-center justify-center shrink-0 transition cursor-pointer">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <line x1="18" y1="6" x2="6" y2="18"></line>
+                    <line x1="6" y1="6" x2="18" y2="18"></line>
+                </svg>
+            </button>
+        </div>
+
+        <h3 id="comp-detail-title" class="text-lg sm:text-xl font-bold text-white mt-1 leading-snug">
+            Motor DC Penggerak
+        </h3>
+
+        <p id="comp-detail-desc" class="text-xs sm:text-sm text-slate-200/90 mt-2.5 leading-relaxed">
+            Memutar roller sabuk konveyor secara kontinu untuk memindahkan objek kerja dari area input menuju sensor fotolistrik dan stasiun aktuasi.
+        </p>
+
+        <div class="mt-4 pt-3 border-t border-slate-700/70 flex items-center justify-between gap-2 flex-wrap text-xs">
+            <span class="text-slate-400 font-medium">Spesifikasi Teknis:</span>
+            <span id="comp-detail-specs" class="font-bold text-cyan-400 text-right">24V DC | PWM Speed | Rotary Encoder</span>
+        </div>
+    </div>
+
+    <!-- Efek Flash Screenshot -->
+    <div id="flash-overlay" class="fixed inset-0 bg-white opacity-0 pointer-events-none z-50"></div>
+
+    <!-- ========================================================================
+         1. HEADER & MODE KONTROL KIRI ATAS
+         ======================================================================== -->
+    <div id="top-left-hud" class="fixed top-3 left-3 sm:top-4 sm:left-4 z-20 flex flex-col gap-2 max-w-[calc(100vw-1.5rem)] lg:max-w-xl pointer-events-none">
+        
+        <!-- Kartu Judul Utama + Badge Status + Siklus + Toggle Sidebar -->
+        <div id="header-card" class="ui-card pointer-events-auto rounded-2xl p-3 sm:px-4 sm:py-3 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+                <!-- Ikon Kubus 3D -->
+                <div id="brand-icon" class="w-10 h-10 rounded-xl bg-blue-600/25 border border-blue-400/40 flex items-center justify-center text-blue-400 shrink-0">
+                    <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
+                        <polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
+                        <line x1="12" y1="22.08" x2="12" y2="12"></line>
+                    </svg>
+                </div>
+                <div class="min-w-0">
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <span class="text-xs sm:text-sm font-extrabold tracking-tight text-white truncate">WebAR: IoT Mekatronika 3D</span>
+                        <span id="status-badge" class="px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wider bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 flex items-center gap-1">
+                            <span id="status-dot" class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                            <span id="status-badge-text">AUTO</span>
+                        </span>
+                    </div>
+                    <p id="cycle-subtext" class="text-[11px] sm:text-xs text-slate-300/90 truncate mt-0.5">
+                        Konveyor aktif membawa paket menuju sensor fotolistrik
+                    </p>
+                </div>
+            </div>
+
+            <!-- Kotak Penghitung BARANG / SIKLUS & Tombol Toggle Sidebar -->
+            <div class="flex items-center gap-2 shrink-0">
+                <div id="counter-box" class="bg-slate-900/90 border border-slate-700/80 rounded-xl px-2.5 py-1.5 text-center min-w-[66px]">
+                    <div class="text-[9px] font-bold uppercase tracking-wider text-slate-400">BARANG</div>
+                    <div id="header-cycle-count" class="mono-num text-base sm:text-lg font-extrabold text-sky-400 leading-tight">0</div>
+                </div>
+
+                <button id="btn-toggle-sidebar" onclick="toggleSidebar()" title="Buka / Tutup Panel Edukasi & IoT"
+                    class="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 border border-slate-600/70 flex items-center justify-center text-slate-200 transition cursor-pointer">
+                    <svg id="sidebar-toggle-icon" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                </button>
+            </div>
+        </div>
+
+        <!-- Baris 2: Tombol Mode Utama ('3D Studio', 'Kamera AR', 'Lihat / Unduh Marker AR') -->
+        <div class="flex items-center gap-2 flex-wrap pointer-events-auto">
+            <div class="ui-card rounded-xl p-1 flex items-center gap-1">
+                <button id="btn-mode-studio" onclick="switchMode('studio')"
+                    class="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold flex items-center gap-1.5 shadow transition cursor-pointer">
+                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+                        <line x1="8" y1="21" x2="16" y2="21"></line>
+                        <line x1="12" y1="17" x2="12" y2="21"></line>
+                    </svg>
+                    <span>3D Studio</span>
+                </button>
+                <button id="btn-mode-ar" onclick="switchMode('ar')"
+                    class="px-3 py-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer">
+                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+                        <circle cx="12" cy="13" r="4"></circle>
+                    </svg>
+                    <span>Kamera AR</span>
+                </button>
+            </div>
+
+            <button onclick="openMarkerModal()"
+                class="ui-card hover:bg-slate-800 active:scale-95 rounded-xl px-3 py-2 text-xs font-semibold text-amber-300 border border-amber-400/30 flex items-center gap-1.5 transition cursor-pointer">
+                <svg class="w-3.5 h-3.5 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+                    <path d="M7 7h3v3H7zM14 7h3v3h-3zM7 14h3v3H7zM14 14h3v3h-3z"></path>
+                </svg>
+                <span>Lihat / Unduh Marker AR</span>
+            </button>
+        </div>
+
+        <!-- Baris 3: Sub-Kontrol Kamera & Toggle Visual ('Isometrik', 'Atas', 'Fokus Pneumatik', 'Samping' | 'Label 3D', 'Aliran Data IoT', 'Sensor Beam') -->
+        <div class="ui-card pointer-events-auto rounded-xl p-1.5 flex items-center gap-1.5 flex-wrap text-xs">
+            <!-- Preset Sudut Pandang Kamera -->
+            <div class="flex items-center gap-1">
+                <button data-cam="isometrik" onclick="setCameraPreset('isometrik')" class="cam-preset-btn px-2.5 py-1 rounded-lg bg-blue-600 text-white font-semibold transition cursor-pointer">Isometrik</button>
+                <button data-cam="atas" onclick="setCameraPreset('atas')" class="cam-preset-btn px-2.5 py-1 rounded-lg text-slate-300 hover:bg-slate-800 font-medium transition cursor-pointer">Atas</button>
+                <button data-cam="pneumatik" onclick="setCameraPreset('pneumatik')" class="cam-preset-btn px-2.5 py-1 rounded-lg text-slate-300 hover:bg-slate-800 font-medium transition cursor-pointer">Fokus Pneumatik</button>
+                <button data-cam="samping" onclick="setCameraPreset('samping')" class="cam-preset-btn px-2.5 py-1 rounded-lg text-slate-300 hover:bg-slate-800 font-medium transition cursor-pointer">Samping</button>
+            </div>
+
+            <div class="h-4 w-[1px] bg-slate-700 mx-0.5 hidden sm:block"></div>
+
+            <!-- Toggle Visual 3D -->
+            <div class="flex items-center gap-1 flex-wrap">
+                <button id="toggle-labels" onclick="toggleVisualOption('labels')"
+                    class="px-2.5 py-1 rounded-lg bg-teal-600/30 border border-teal-400/50 text-teal-200 font-semibold flex items-center gap-1 transition cursor-pointer">
+                    <span>🏷️ Label 3D</span>
+                </button>
+                <button id="toggle-stream" onclick="toggleVisualOption('stream')"
+                    class="px-2.5 py-1 rounded-lg bg-sky-600/30 border border-sky-400/50 text-sky-200 font-semibold flex items-center gap-1 transition cursor-pointer">
+                    <span>☁️ Aliran Data IoT</span>
+                </button>
+                <button id="toggle-beam" onclick="toggleVisualOption('beam')"
+                    class="px-2.5 py-1 rounded-lg bg-emerald-600/30 border border-emerald-400/50 text-emerald-200 font-semibold flex items-center gap-1 transition cursor-pointer">
+                    <span>📡 Sensor Beam</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================================================
+         3. SIDEBAR KANAN INTERAKTIF (4 TAB: MATERI, SIMULASI, PRAKTIKUM, KUIS)
+         ======================================================================== -->
+    <aside id="right-sidebar"
+        class="ui-card fixed top-3 right-3 bottom-20 sm:top-4 sm:right-4 sm:bottom-20 z-20 w-[calc(100vw-1.5rem)] sm:w-[390px] rounded-2xl flex flex-col overflow-hidden transition-transform duration-300">
+        
+        <!-- Navigasi 4 Tab -->
+        <div class="p-2.5 bg-slate-900/70 border-b border-slate-700/70 grid grid-cols-4 gap-1 shrink-0">
+            <button onclick="switchTab('materi')" id="tab-btn-materi"
+                class="tab-btn py-2 px-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold flex items-center justify-center gap-1 transition cursor-pointer">
+                <span>📘 Materi</span>
+            </button>
+            <button onclick="switchTab('simulasi')" id="tab-btn-simulasi"
+                class="tab-btn py-2 px-1.5 rounded-xl text-slate-300 hover:bg-slate-800 text-xs font-semibold flex items-center justify-center gap-1 transition cursor-pointer">
+                <span>🎛️ Simulasi</span>
+            </button>
+            <button onclick="switchTab('praktikum')" id="tab-btn-praktikum"
+                class="tab-btn py-2 px-1.5 rounded-xl text-slate-300 hover:bg-slate-800 text-xs font-semibold flex items-center justify-center gap-1 transition cursor-pointer">
+                <span>🧪 Praktikum</span>
+            </button>
+            <button onclick="switchTab('kuis')" id="tab-btn-kuis"
+                class="tab-btn py-2 px-1.5 rounded-xl text-slate-300 hover:bg-slate-800 text-xs font-semibold flex items-center justify-center gap-1 transition cursor-pointer">
+                <span>📝 Kuis</span>
+            </button>
+        </div>
+
+        <!-- Konten Scrollable Sidebar -->
+        <div class="flex-1 overflow-y-auto custom-scroll p-3.5 space-y-4">
+
+            <!-- ================= TAB 1: MATERI ================= -->
+            <div id="tab-content-materi" class="tab-panel space-y-4">
+                
+                <!-- 8 Langkah Siklus Kerja Sistem (Menyala otomatis sesuai siklus 3D) -->
+                <div class="bg-slate-900/75 border border-slate-700/70 rounded-xl p-3 space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-sky-400">Siklus Kerja Mekatronika &amp; IoT</span>
+                        <span id="step-indicator-badge" class="mono-num text-[10px] px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-400/30">Langkah 2/8</span>
+                    </div>
+
+                    <div class="grid grid-cols-4 gap-1.5 text-[11px]" id="cycle-steps-grid">
+                        <div data-step="1" class="step-pill p-1.5 rounded-lg bg-slate-800/90 border border-slate-700 text-center text-slate-400 font-medium">1. Idle</div>
+                        <div data-step="2" class="step-pill p-1.5 rounded-lg bg-blue-600 border border-blue-400 text-center text-white font-bold shadow">2. Konveyor</div>
+                        <div data-step="3" class="step-pill p-1.5 rounded-lg bg-slate-800/90 border border-slate-700 text-center text-slate-400 font-medium">3. Sensor</div>
+                        <div data-step="4" class="step-pill p-1.5 rounded-lg bg-slate-800/90 border border-slate-700 text-center text-slate-400 font-medium">4. Pneumatik</div>
+                        <div data-step="5" class="step-pill p-1.5 rounded-lg bg-slate-800/90 border border-slate-700 text-center text-slate-400 font-medium">5. ESP32</div>
+                        <div data-step="6" class="step-pill p-1.5 rounded-lg bg-slate-800/90 border border-slate-700 text-center text-slate-400 font-medium">6. MQTT</div>
+                        <div data-step="7" class="step-pill p-1.5 rounded-lg bg-slate-800/90 border border-slate-700 text-center text-slate-400 font-medium">7. Cloud</div>
+                        <div data-step="8" class="step-pill p-1.5 rounded-lg bg-slate-800/90 border border-slate-700 text-center text-slate-400 font-medium">8. Reset</div>
+                    </div>
+
+                    <!-- Deskripsi Langkah Aktif -->
+                    <div id="step-description-box" class="bg-slate-950/80 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 leading-relaxed">
+                        <strong class="text-sky-300">2. KONVEYOR AKTIF:</strong> Motor DC memutar roller sabuk konveyor untuk memindahkan paket kardus menuju titik deteksi sensor.
+                    </div>
+                </div>
+
+                <!-- Accordion Konsep Dasar -->
+                <div class="space-y-2">
+                    <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 px-1">Konsep Dasar Mekatronika &amp; IoT</div>
+
+                    <!-- Accordion 1 -->
+                    <div class="bg-slate-900/75 border border-slate-700/70 rounded-xl overflow-hidden">
+                        <button onclick="toggleAccordion(1)" class="w-full p-3 text-left flex items-center justify-between text-xs font-bold text-white hover:bg-slate-800/60 transition cursor-pointer">
+                            <span>1. Apa itu Sistem Mekatronika Terintegrasi?</span>
+                            <span id="acc-icon-1" class="text-sky-400">▲</span>
+                        </button>
+                        <div id="acc-body-1" class="px-3 pb-3 text-xs text-slate-300 leading-relaxed border-t border-slate-800/80 pt-2">
+                            <strong>Mekatronika</strong> adalah sinergi antara teknik mesin (konveyor, aktuator pneumatik), elektronika (sensor fotolistrik, driver motor DC), dan sistem kendali komputer (ESP32) untuk mengotomatisasi proses sortir dan pemindahan barang di industri secara presisi.
+                        </div>
+                    </div>
+
+                    <!-- Accordion 2 -->
+                    <div class="bg-slate-900/75 border border-slate-700/70 rounded-xl overflow-hidden">
+                        <button onclick="toggleAccordion(2)" class="w-full p-3 text-left flex items-center justify-between text-xs font-bold text-white hover:bg-slate-800/60 transition cursor-pointer">
+                            <span>2. Prinsip Kerja Silinder Pneumatik</span>
+                            <span id="acc-icon-2" class="text-slate-400">▼</span>
+                        </button>
+                        <div id="acc-body-2" class="hidden px-3 pb-3 text-xs text-slate-300 leading-relaxed border-t border-slate-800/80 pt-2">
+                            <strong>Silinder Pneumatik</strong> mengubah energi udara bertekanan (standar kerja industri <strong>5.0 – 6.5 Bar</strong>) menjadi gerakan mekanis linier (<em>extend</em> &amp; <em>retract</em>) untuk mendorong atau menyortir barang keluar dari jalur konveyor. Jika tekanan turun drastis (&lt; 2.0 Bar), aktuator gagal mendorong dan sistem mengalami kemacetan.
+                        </div>
+                    </div>
+
+                    <!-- Accordion 3 -->
+                    <div class="bg-slate-900/75 border border-slate-700/70 rounded-xl overflow-hidden">
+                        <button onclick="toggleAccordion(3)" class="w-full p-3 text-left flex items-center justify-between text-xs font-bold text-white hover:bg-slate-800/60 transition cursor-pointer">
+                            <span>3. Sensor Fotolistrik (Through-Beam)</span>
+                            <span id="acc-icon-3" class="text-slate-400">▼</span>
+                        </button>
+                        <div id="acc-body-3" class="hidden px-3 pb-3 text-xs text-slate-300 leading-relaxed border-t border-slate-800/80 pt-2">
+                            Terdiri dari pemancar cahaya (<em>Emitter</em>) dan penerima (<em>Receiver</em>). Saat paket kardus melintas dan memutus sinar laser optik, sinyal logika berubah dari <code>HIGH</code> ke <code>LOW</code> sehingga ESP32 menghitung penambahan unit barang secara real-time.
+                        </div>
+                    </div>
+
+                    <!-- Accordion 4 -->
+                    <div class="bg-slate-900/75 border border-slate-700/70 rounded-xl overflow-hidden">
+                        <button onclick="toggleAccordion(4)" class="w-full p-3 text-left flex items-center justify-between text-xs font-bold text-white hover:bg-slate-800/60 transition cursor-pointer">
+                            <span>4. Telemetri ESP32 &amp; Protokol IoT MQTT</span>
+                            <span id="acc-icon-4" class="text-slate-400">▼</span>
+                        </button>
+                        <div id="acc-body-4" class="hidden px-3 pb-3 text-xs text-slate-300 leading-relaxed border-t border-slate-800/80 pt-2">
+                            Mikrokontroler <strong>ESP32</strong> membaca data jumlah barang dan sensor tekanan udara, lalu mengirimkannya via Wi-Fi menggunakan protokol ringan <strong>MQTT</strong> ke <strong>Cloud Server</strong> agar operator dapat memantau kesehatan mesin dari jarak jauh.
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ================= TAB 2: SIMULASI & DASHBOARD IOT ================= -->
+            <div id="tab-content-simulasi" class="tab-panel hidden space-y-3.5">
+                
+                <!-- Header Dashboard IoT -->
+                <div class="flex items-center justify-between">
+                    <span class="text-[11px] font-bold uppercase tracking-wider text-sky-400">Dashboard Telemetri IoT Real-Time</span>
+                    <span id="sim-clock" class="mono-num text-[11px] text-slate-400">19:30:00</span>
+                </div>
+
+                <!-- 3 Kartu Metrik Utama -->
+                <div class="grid grid-cols-2 gap-2.5">
+                    <!-- Total Barang Lewat -->
+                    <div id="metric-card-count" class="bg-slate-900/85 border border-slate-700/80 rounded-xl p-3 flex flex-col justify-between gap-2">
+                        <div>
+                            <div class="text-[11px] text-slate-400 flex items-center gap-1.5">
+                                <span>📦 Total Barang Lewat</span>
+                            </div>
+                            <div id="sim-val-count" class="mono-num text-xl font-extrabold text-white mt-1">0 <span class="text-xs font-normal text-slate-400">Unit</span></div>
+                        </div>
+                        <button type="button" onclick="resetItemCount()"
+                            class="w-full py-1.5 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 active:scale-95 text-[11px] font-bold text-sky-300 border border-sky-400/30 flex items-center justify-center gap-1 transition cursor-pointer">
+                            <span>↺ Reset Barang</span>
+                        </button>
+                    </div>
+
+                    <!-- Tekanan Pneumatik -->
+                    <div id="metric-card-pressure" class="bg-slate-900/85 border border-slate-700/80 rounded-xl p-3">
+                        <div class="text-[11px] text-slate-400 flex items-center gap-1.5">
+                            <span>⏲️ Tekanan Pneumatik</span>
+                        </div>
+                        <div id="sim-val-pressure" class="mono-num text-xl font-extrabold text-sky-400 mt-1">6.0 <span class="text-xs font-normal">Bar</span></div>
+                    </div>
+                </div>
+
+                <!-- Status Koneksi IoT & Mini Grafik Telemetri -->
+                <div id="metric-card-iot" class="bg-slate-900/85 border border-slate-700/80 rounded-xl p-3 space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs text-slate-300 font-medium">☁️ Status Koneksi IoT</span>
+                        <span id="sim-val-iot" class="text-xs font-bold text-emerald-400 flex items-center gap-1.5">
+                            <span id="sim-iot-dot" class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+                            <span id="sim-iot-text">Online (MQTT • 18ms)</span>
+                        </span>
+                    </div>
+
+                    <!-- Bar Grafik Telemetri Tekanan Real-time -->
+                    <div class="space-y-1">
+                        <div class="flex justify-between text-[10px] text-slate-400">
+                            <span>Grafik Stabilitas Tekanan Udara</span>
+                            <span id="pressure-status-label" class="text-emerald-400 font-semibold">OPTIMAL (6.0 Bar)</span>
+                        </div>
+                        <div class="h-12 bg-slate-950/90 rounded-lg p-1.5 border border-slate-800 flex items-end gap-1" id="telemetry-bars">
+                            <!-- Diisi 16 batang grafik via JS -->
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Banner Alarm Darurat (Muncul saat fault aktif) -->
+                <div id="sim-alarm-banner" class="hidden bg-red-950/90 border border-red-500 rounded-xl p-3 text-xs text-red-200 flex items-start gap-2.5">
+                    <span class="text-lg leading-none">🚨</span>
+                    <div>
+                        <div class="font-bold text-red-300">ALARM: TEKANAN DROP (1.2 Bar) &amp; KONVEYOR MACET!</div>
+                        <p class="text-[11px] text-red-200/90 mt-0.5">Silinder pneumatik kehilangan daya dorong. Motor konveyor dihentikan otomatis oleh interlock keselamatan ESP32.</p>
+                    </div>
+                </div>
+
+                <!-- Tombol Aksi Simulasi Gangguan & Reset -->
+                <div class="space-y-2 pt-1">
+                    <button onclick="triggerFaultSimulation()"
+                        class="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 active:scale-[0.98] text-white font-bold text-xs sm:text-sm shadow-lg shadow-red-950/60 border border-red-400/50 flex items-center justify-center gap-2 transition cursor-pointer">
+                        <span>⚠️ Simulasi Tekanan Drop / Macet</span>
+                    </button>
+
+                    <button onclick="resetSystem()"
+                        class="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-[0.98] text-sky-300 font-bold text-xs sm:text-sm border border-sky-400/30 flex items-center justify-center gap-2 transition cursor-pointer">
+                        <span>🔄 Reset Sistem ke Normal (6.0 Bar)</span>
+                    </button>
+                </div>
+
+                <!-- Slider Parameter Operasi -->
+                <div class="bg-slate-900/75 border border-slate-700/70 rounded-xl p-3 space-y-3">
+                    <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Parameter Kendali Aktuator</div>
+                    
+                    <div class="space-y-1">
+                        <div class="flex justify-between text-xs">
+                            <span class="text-slate-300">Kecepatan Motor Konveyor</span>
+                            <span id="slider-speed-val" class="mono-num text-sky-300 font-bold">100%</span>
+                        </div>
+                        <input type="range" id="input-conveyor-speed" min="30" max="180" value="100" oninput="updateConveyorSpeedParam(this.value)"
+                            class="w-full accent-blue-500 cursor-pointer">
+                    </div>
+
+                    <div class="space-y-1">
+                        <div class="flex justify-between text-xs">
+                            <span class="text-slate-300">Set-Point Tekanan Pneumatik</span>
+                            <span id="slider-pressure-val" class="mono-num text-sky-300 font-bold">6.0 Bar</span>
+                        </div>
+                        <input type="range" id="input-target-pressure" min="4.0" max="8.0" step="0.2" value="6.0" oninput="updateTargetPressureParam(this.value)"
+                            class="w-full accent-sky-500 cursor-pointer">
+                    </div>
+                </div>
+
+                <!-- Panel Kustomisasi Lingkungan & Dekorasi Lab (Sesuai Referensi UI) -->
+                <div class="bg-slate-900/85 border border-slate-700/80 rounded-xl p-3 space-y-3">
+                    <div class="text-xs font-bold text-white tracking-tight">Kustomisasi Lingkungan &amp; Dekorasi Lab</div>
+
+                    <!-- Baris 1: Pilihan Lingkungan (Studio, Pabrik, Lab Otomasi) -->
+                    <div class="grid grid-cols-3 gap-1.5">
+                        <button type="button" data-env="studio" onclick="setEnvironmentTheme('studio')"
+                            class="env-btn py-2 px-2 rounded-lg bg-blue-600/30 border border-blue-500 text-white text-xs font-semibold transition cursor-pointer">
+                            Studio
+                        </button>
+                        <button type="button" data-env="pabrik" onclick="setEnvironmentTheme('pabrik')"
+                            class="env-btn py-2 px-2 rounded-lg bg-slate-950/70 border border-slate-700/80 text-slate-300 hover:bg-slate-800 text-xs font-medium transition cursor-pointer">
+                            Pabrik
+                        </button>
+                        <button type="button" data-env="lab" onclick="setEnvironmentTheme('lab')"
+                            class="env-btn py-2 px-2 rounded-lg bg-slate-950/70 border border-slate-700/80 text-slate-300 hover:bg-slate-800 text-xs font-medium transition cursor-pointer">
+                            Lab Otomasi
+                        </button>
+                    </div>
+
+                    <!-- Baris 2: Pilihan Skema Warna Mesin (Silver-Biru, Putih-Oranye, Kuning-Hitam) -->
+                    <div class="grid grid-cols-3 gap-1.5">
+                        <button type="button" data-scheme="silver-biru" onclick="setMachineColorScheme('silver-biru')"
+                            class="scheme-btn py-2 px-1.5 rounded-lg bg-blue-600/30 border border-blue-500 text-white text-[11px] font-semibold transition cursor-pointer">
+                            Silver-Biru
+                        </button>
+                        <button type="button" data-scheme="putih-oranye" onclick="setMachineColorScheme('putih-oranye')"
+                            class="scheme-btn py-2 px-1.5 rounded-lg bg-slate-950/70 border border-slate-700/80 text-slate-300 hover:bg-slate-800 text-[11px] font-medium transition cursor-pointer">
+                            Putih-Oranye
+                        </button>
+                        <button type="button" data-scheme="kuning-hitam" onclick="setMachineColorScheme('kuning-hitam')"
+                            class="scheme-btn py-2 px-1.5 rounded-lg bg-slate-950/70 border border-slate-700/80 text-slate-300 hover:bg-slate-800 text-[11px] font-medium transition cursor-pointer">
+                            Kuning-Hitam
+                        </button>
+                    </div>
+
+                    <!-- Dropdown Jenis Objek Kerja -->
+                    <div class="space-y-1.5">
+                        <label for="select-workpiece" class="block text-xs text-slate-400">Jenis Objek Kerja:</label>
+                        <div class="relative">
+                            <select id="select-workpiece" onchange="setWorkpieceType(this.value)"
+                                class="w-full appearance-none bg-slate-950/90 border border-blue-500/60 focus:border-blue-400 rounded-xl px-3 py-2.5 pr-8 text-xs font-semibold text-white outline-none transition cursor-pointer">
+                                <option value="kardus">Kardus Paket Cokelat</option>
+                                <option value="kubus-biru" selected>Kubus Biru Standar</option>
+                                <option value="silinder-alu">Silinder Aluminium</option>
+                                <option value="pcb-hijau">Komponen PCB Hijau</option>
+                            </select>
+                            <span class="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-300 text-xs">⌄</span>
+                        </div>
+                    </div>
+
+                    <!-- 4 Checkbox Dekorasi 3D Interaktif -->
+                    <div class="grid grid-cols-2 gap-2.5 pt-1">
+                        <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer select-none">
+                            <input type="checkbox" id="chk-fence" checked onchange="toggleLabDecoration('fence', this.checked)"
+                                class="w-4 h-4 rounded accent-blue-500 cursor-pointer">
+                            <span>Pagar Pengaman</span>
+                        </label>
+                        <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer select-none">
+                            <input type="checkbox" id="chk-tower" checked onchange="toggleLabDecoration('tower', this.checked)"
+                                class="w-4 h-4 rounded accent-blue-500 cursor-pointer">
+                            <span>Lampu Menara</span>
+                        </label>
+                        <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer select-none">
+                            <input type="checkbox" id="chk-rack" checked onchange="toggleLabDecoration('rack', this.checked)"
+                                class="w-4 h-4 rounded accent-blue-500 cursor-pointer">
+                            <span>Meja &amp; Rak Pabrik</span>
+                        </label>
+                        <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer select-none">
+                            <input type="checkbox" id="chk-cables" checked onchange="toggleLabDecoration('cables', this.checked)"
+                                class="w-4 h-4 rounded accent-blue-500 cursor-pointer">
+                            <span>Kabel &amp; Selang</span>
+                        </label>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ================= TAB 3: PRAKTIKUM ================= -->
+            <div id="tab-content-praktikum" class="tab-panel hidden space-y-3.5">
+                <div class="bg-slate-900/80 border border-slate-700/70 rounded-xl p-3 space-y-2">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs font-bold text-white">Lembar Kerja Praktikum IoT</span>
+                        <span id="lab-progress-text" class="mono-num text-xs font-bold text-emerald-400">0/4 Selesai</span>
+                    </div>
+                    <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+                        <div id="lab-progress-bar" class="h-full bg-gradient-to-r from-blue-500 to-emerald-400 w-0 transition-all duration-300"></div>
+                    </div>
+                    <p class="text-[11px] text-slate-400">Lakukan pengujian langsung pada model 3D lalu centang setiap tahapan di bawah ini:</p>
+                </div>
+
+                <div class="space-y-2" id="praktikum-list">
+                    <label class="flex items-start gap-2.5 p-3 rounded-xl bg-slate-900/75 border border-slate-700/70 hover:border-sky-500/40 cursor-pointer transition">
+                        <input type="checkbox" class="lab-check mt-0.5 w-4 h-4 accent-emerald-500 rounded" onchange="updateLabProgress()">
+                        <div class="text-xs">
+                            <div class="font-bold text-slate-100">1. Kalibrasi &amp; Uji Sensor Fotolistrik</div>
+                            <p class="text-slate-400 mt-0.5">Amati sinar laser hijau berubah merah saat kardus melintas dan pastikan counter bertambah.</p>
+                        </div>
+                    </label>
+
+                    <label class="flex items-start gap-2.5 p-3 rounded-xl bg-slate-900/75 border border-slate-700/70 hover:border-sky-500/40 cursor-pointer transition">
+                        <input type="checkbox" class="lab-check mt-0.5 w-4 h-4 accent-emerald-500 rounded" onchange="updateLabProgress()">
+                        <div class="text-xs">
+                            <div class="font-bold text-slate-100">2. Pengujian Aktuator Silinder Pneumatik</div>
+                            <p class="text-slate-400 mt-0.5">Gunakan kamera preset <em>Fokus Pneumatik</em> dan amati langkah piston mendorong paket ke-3.</p>
+                        </div>
+                    </label>
+
+                    <label class="flex items-start gap-2.5 p-3 rounded-xl bg-slate-900/75 border border-slate-700/70 hover:border-sky-500/40 cursor-pointer transition">
+                        <input type="checkbox" class="lab-check mt-0.5 w-4 h-4 accent-emerald-500 rounded" onchange="updateLabProgress()">
+                        <div class="text-xs">
+                            <div class="font-bold text-slate-100">3. Verifikasi Aliran Data ESP32 ke Cloud</div>
+                            <p class="text-slate-400 mt-0.5">Pastikan partikel paket MQTT mengalir kontinu menuju Cloud Server dan status Online.</p>
+                        </div>
+                    </label>
+
+                    <label class="flex items-start gap-2.5 p-3 rounded-xl bg-slate-900/75 border border-slate-700/70 hover:border-sky-500/40 cursor-pointer transition">
+                        <input type="checkbox" class="lab-check mt-0.5 w-4 h-4 accent-emerald-500 rounded" onchange="updateLabProgress()">
+                        <div class="text-xs">
+                            <div class="font-bold text-slate-100">4. Uji Interlock Tekanan Drop &amp; Pemulihan</div>
+                            <p class="text-slate-400 mt-0.5">Tekan <em>Simulasi Tekanan Drop / Macet</em>, amati alarm merah, lalu pulihkan dengan tombol <em>Reset</em>.</p>
+                        </div>
+                    </label>
+                </div>
+
+                <button onclick="downloadLabReport()"
+                    class="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-2 shadow transition cursor-pointer">
+                    <span>📄 Unduh Laporan Praktikum (.TXT)</span>
+                </button>
+            </div>
+
+            <!-- ================= TAB 4: KUIS INTERAKTIF ================= -->
+            <div id="tab-content-kuis" class="tab-panel hidden space-y-3.5">
+                <div class="flex items-center justify-between bg-slate-900/80 border border-slate-700/70 rounded-xl p-3">
+                    <div>
+                        <div class="text-xs font-bold text-white">Evaluasi Pemahaman Mekatronika</div>
+                        <div class="text-[11px] text-slate-400">Jawab 4 pertanyaan berikut untuk menguji analisis Anda.</div>
+                    </div>
+                    <div id="quiz-score-badge" class="mono-num text-xs font-bold px-2.5 py-1 rounded-lg bg-blue-600/30 border border-blue-400/40 text-blue-300">
+                        Skor: 0/4
+                    </div>
+                </div>
+
+                <div id="quiz-container" class="space-y-3">
+                    <!-- Soal dirender oleh JS -->
+                </div>
+
+                <button onclick="resetQuiz()"
+                    class="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs border border-slate-600/60 transition cursor-pointer">
+                    🔁 Ulangi Kuis
+                </button>
+            </div>
+
+        </div>
+    </aside>
+
+    <!-- ========================================================================
+         4. DOCK KONTROL BAWAH MENGAMBANG
+         ======================================================================== -->
+    <div id="bottom-dock" class="fixed bottom-3 sm:bottom-4 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100vw-1rem)] pointer-events-auto">
+        <div class="ui-card rounded-2xl p-1.5 sm:px-2.5 sm:py-2 flex items-center gap-1.5 sm:gap-2 shadow-2xl">
+            
+            <!-- Tombol Jeda / Lanjut -->
+            <button id="btn-pause-play" onclick="togglePausePlay()"
+                class="px-3 sm:px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow transition cursor-pointer">
+                <span id="pause-icon">⏸</span>
+                <span id="pause-label">Jeda</span>
+            </button>
+
+            <!-- Pemilih Kecepatan Simulasi ('0.5x', '1x', '2x') -->
+            <div class="bg-slate-900/90 border border-slate-700/80 rounded-xl p-1 flex items-center gap-0.5 text-xs">
+                <button data-speed="0.5" onclick="setSimSpeed(0.5)" class="speed-btn px-2 py-1 rounded-lg text-slate-300 hover:text-white font-semibold transition cursor-pointer">0.5x</button>
+                <button data-speed="1" onclick="setSimSpeed(1)" class="speed-btn px-2 py-1 rounded-lg bg-blue-600 text-white font-bold transition cursor-pointer">1x</button>
+                <button data-speed="2" onclick="setSimSpeed(2)" class="speed-btn px-2 py-1 rounded-lg text-slate-300 hover:text-white font-semibold transition cursor-pointer">2x</button>
+            </div>
+
+            <!-- Tombol Screenshot PNG -->
+            <button onclick="takeScreenshot()"
+                class="px-3 sm:px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow transition cursor-pointer">
+                <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+                    <circle cx="12" cy="13" r="4"></circle>
+                </svg>
+                <span class="hidden sm:inline">Screenshot PNG</span>
+                <span class="sm:hidden">PNG</span>
+            </button>
+
+            <!-- Tombol Reset -->
+            <button onclick="resetSystem()"
+                class="px-3 sm:px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 active:scale-95 text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow transition cursor-pointer">
+                <span>↻ Reset</span>
+            </button>
+
+            <div class="h-5 w-[1px] bg-slate-700 mx-0.5"></div>
+
+            <!-- Kontrol Tombol Rotasi Objek 3D (Putar Kiri, Putar Kanan, Auto-Putar) -->
+            <div class="bg-slate-900/90 border border-slate-700/80 rounded-xl p-1 flex items-center gap-1 text-xs">
+                <button id="btn-rot-left"
+                    title="Putar 3D ke Kiri (Klik atau Tahan)"
+                    onpointerdown="startHoldRotation(-1)"
+                    onpointerup="stopHoldRotation()"
+                    onpointerleave="stopHoldRotation()"
+                    onpointercancel="stopHoldRotation()"
+                    onclick="rotateModelStep(-15)"
+                    class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 active:bg-blue-600 text-slate-200 hover:text-white font-bold transition cursor-pointer select-none">
+                    ↺
+                </button>
+                <button id="btn-rot-auto"
+                    title="Auto Putar 3D"
+                    onclick="toggleAutoRotate()"
+                    class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white font-bold transition cursor-pointer select-none flex items-center gap-1">
+                    <span>⟳</span>
+                    <span class="hidden md:inline text-[11px]">Auto</span>
+                </button>
+                <button id="btn-rot-right"
+                    title="Putar 3D ke Kanan (Klik atau Tahan)"
+                    onpointerdown="startHoldRotation(1)"
+                    onpointerup="stopHoldRotation()"
+                    onpointerleave="stopHoldRotation()"
+                    onpointercancel="stopHoldRotation()"
+                    onclick="rotateModelStep(15)"
+                    class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 active:bg-blue-600 text-slate-200 hover:text-white font-bold transition cursor-pointer select-none">
+                    ↻
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================================================
+         MODAL LIHAT / UNDUH MARKER AR (HIRO MARKER)
+         ======================================================================== -->
+    <div id="marker-modal" class="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md hidden items-center justify-center p-4">
+        <div class="ui-card max-w-md w-full rounded-3xl p-5 sm:p-6 space-y-4 text-slate-200">
+            <div class="flex items-center justify-between border-b border-slate-700 pb-3">
+                <h2 class="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+                    <span>📄 Marker WebAR (Pola Hiro)</span>
+                </h2>
+                <button onclick="closeMarkerModal()" class="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 flex items-center justify-center text-slate-300 cursor-pointer">✕</button>
+            </div>
+
+            <div class="flex flex-col items-center bg-white rounded-2xl p-5 shadow-inner">
+                <canvas id="hiro-marker-canvas" width="260" height="260" class="w-52 h-52 sm:w-60 sm:h-60 border border-slate-200"></canvas>
+                <span class="text-[11px] font-semibold text-slate-600 mt-2">AR.js Standard Hiro Pattern Marker</span>
+            </div>
+
+            <p class="text-xs text-slate-300 leading-relaxed text-center">
+                Arahkan kamera smartphone Anda ke gambar marker di atas setelah menekan tombol <strong>Kamera AR</strong> untuk memunculkan miniatur konveyor 3D di atas permukaan meja.
+            </p>
+
+            <div class="flex gap-2.5">
+                <button onclick="downloadHiroMarkerPNG()"
+                    class="flex-1 py-3 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition cursor-pointer">
+                    <span>⬇️ Unduh Marker PNG</span>
+                </button>
+                <button onclick="closeMarkerModal()"
+                    class="py-3 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs sm:text-sm transition cursor-pointer">
+                    Tutup
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- TOAST NOTIFIKASI -->
+    <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-slate-900/95 border border-sky-400/50 text-xs font-medium text-white shadow-2xl opacity-0 pointer-events-none transition-opacity duration-300">
+        Notifikasi
+    </div>
+
+    <script>
+        /**
+         * ============================================================================
+         * APLIKASI WEBAR EDUKASI: IOT MEKATRONIKA 3D
+         * ============================================================================
+         */
+
+        // --- STATE GLOBAL SISTEM ---
+        const state = {
+            mode: 'studio',           // 'studio' | 'ar'
+            markerDetected: false,
+            isPaused: false,
+            simMultiplier: 1,         // 0.5x | 1x | 2x
+            isFault: false,           // true saat simulasi tekanan drop / macet
+            autoRotateModel: false,   // toggle putar otomatis miniatur 3D
+            holdRotationDir: 0,       // -1 (kiri), 0 (diam), 1 (kanan) saat tombol ditahan
+            itemCount: 0,
+            pressure: 6.0,
+            targetPressure: 6.0,
+            conveyorSpeedFactor: 1.0,
+            currentStep: 2,
+            showLabels: true,
+            showStream: true,
+            showBeam: true,
+            envTheme: 'studio',       // 'studio' | 'pabrik' | 'lab'
+            colorScheme: 'silver-biru',
+            workpieceType: 'kubus-biru',
+            decorations: {
+                fence: true,
+                tower: true,
+                rack: true,
+                cables: true
+            },
+            activeComponentKey: null
+        };
+
+        let pressureHistory = [6.0, 6.0, 5.9, 6.1, 6.0, 6.0, 6.0, 5.9, 6.0, 6.1, 6.0, 6.0, 6.0, 5.9, 6.0, 6.0];
+
+        // --- MATERI DETAIL SETIAP KOMPONEN 3D (SAAT PIN / OBJEK DIPENCET) ---
+        const COMPONENT_DETAILS = {
+            motor: {
+                category: 'AKTUATOR PENGGERAK',
+                title: 'Motor DC Penggerak Konveyor',
+                desc: 'Memutar roller sabuk konveyor secara kontinu untuk memindahkan objek kerja dari area input menuju sensor fotolistrik dan stasiun aktuasi.',
+                specs: '24V DC | PWM Speed | Rotary Encoder'
+            },
+            belt: {
+                category: 'SISTEM MEKANIK TRANSPORTASI',
+                title: 'Conveyor Belt & Rangka Aluminium',
+                desc: 'Jalur sabuk berjalan dengan struktur profil aluminium dan roller presisi yang menyalurkan paket secara stabil di atas bidang kerja.',
+                specs: 'Belt PVC Anti-Slip | Frame Alu 40x40 | Load 5 kg'
+            },
+            sensor: {
+                category: 'SENSOR OPTIK INDUSTRI',
+                title: 'Sensor Fotolistrik (Photoelectric)',
+                desc: 'Mendeteksi lintasan objek kerja melalui pemutusan berkas cahaya optik. Sinyal digital dikirim ke ESP32 untuk menghitung jumlah barang dan memicu aktuasi.',
+                specs: 'NPN/PNP 24V | Response < 1ms | Laser/IR Beam'
+            },
+            pneumatic: {
+                category: 'AKTUATOR UDARA BERTEKANAN',
+                title: 'Silinder Pneumatik & Solenoid Valve',
+                desc: 'Mengubah energi udara bertekanan (standar 6.0 Bar) menjadi gerakan dorong linier (extend/retract) untuk sortir atau penolakan objek.',
+                specs: 'Tekanan 5.0–7.0 Bar | Double Acting | 5/2 Solenoid'
+            },
+            esp32: {
+                category: 'MIKROKONTROLER & EDGE IOT',
+                title: 'ESP32 IoT Controller',
+                desc: 'Mengakuisisi data sensor fotolistrik dan tekanan udara, menjalankan logika interlock keselamatan saat tekanan drop, serta mempublikasikan telemetri via MQTT.',
+                specs: 'Dual-Core 240MHz | Wi-Fi + BLE | MQTT over TLS'
+            },
+            cloud: {
+                category: 'INFRASTRUKTUR CLOUD & TELEMETRI',
+                title: 'Cloud Server & Dashboard MQTT',
+                desc: 'Menerima aliran paket data real-time dari ESP32 untuk visualisasi jumlah barang, monitoring tekanan pneumatik, serta pencatatan status alarm.',
+                specs: 'MQTT Broker | Real-Time Stream | Auto Alert'
+            }
+        };
+
+        // --- DATA KUIS ---
+        const QUIZ_DATA = [
+            {
+                q: '1. Apa fungsi utama Sensor Fotolistrik pada sistem konveyor ini?',
+                options: [
+                    'Menaikkan tekanan kompresor udara',
+                    'Mendeteksi objek melintas & memicu perhitungan/aktuasi',
+                    'Mengganti alamat IP Cloud Server'
+                ],
+                correct: 1
+            },
+            {
+                q: '2. Apa yang terjadi saat tombol "Simulasi Tekanan Drop / Macet" ditekan?',
+                options: [
+                    'Kecepatan konveyor naik menjadi 2x lipat',
+                    'Tekanan turun ke 1.2 Bar, konveyor berhenti, & HUD merah',
+                    'Label 3D otomatis disembunyikan'
+                ],
+                correct: 1
+            },
+            {
+                q: '3. Protokol ringan apa yang digunakan ESP32 mengirim data ke Cloud?',
+                options: [
+                    'MQTT',
+                    'FTP',
+                    'VGA'
+                ],
+                correct: 0
+            },
+            {
+                q: '4. Berapa kisaran tekanan udara pneumatik normal pada sistem ini?',
+                options: [
+                    '0.5 Bar',
+                    '6.0 Bar',
+                    '25.0 Bar'
+                ],
+                correct: 1
+            }
+        ];
+
+        // --- VARIABEL THREE.JS & AR.JS ---
+        let scene, camera, renderer, controls;
+        let arToolkitSource = null, arToolkitContext = null, arMarkerRoot = null;
+        let systemGroup;
+        let conveyorGroup, beltMesh, beltTexture;
+        let motorGroup, motorShaft, sensorGroup, laserBeamMesh, pneumaticGroup, pistonRodMesh, esp32Group, cloudGroup, cloudRingMesh;
+        let streamParticles = [], streamCurve, streamLines = [], streamChannels = [];
+        let workpieces = [];
+        let towerGreenMat, towerYellowMat, towerRedMat;
+        let fenceGroup, towerGroup, rackGroup, cablesGroup, floorGrid, studioFloorMesh;
+        let schemePrimaryMat, schemeSecondaryMat, schemeAccentMat;
+        let pinElements = {};
+        let raycaster = new THREE.Raycaster();
+        let pointerNDC = new THREE.Vector2();
+        let clock = new THREE.Clock();
+        let holdRotationTimer = null;
+
+        // --- INISIALISASI APLIKASI ---
+        window.addEventListener('DOMContentLoaded', () => {
+            initTelemetryBars();
+            renderQuiz();
+            initThreeStudio();
+            updateCycleStepHighlight(2);
+            updateSimulationUI();
+            animate();
+        });
+
+        function initThreeStudio() {
+            const container = document.getElementById('webgl-container');
+            container.innerHTML = '';
+
+            scene = new THREE.Scene();
+
+            camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+            camera.position.set(5.2, 4.1, 6.2);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            container.appendChild(renderer.domElement);
+
+            if (typeof THREE.OrbitControls === 'function') {
+                controls = new THREE.OrbitControls(camera, renderer.domElement);
+                controls.enableDamping = true;
+                controls.dampingFactor = 0.07;
+                controls.target.set(0, 0.85, 0);
+                controls.maxPolarAngle = Math.PI / 2 - 0.03;
+                controls.minDistance = 2.4;
+                controls.maxDistance = 16;
+            }
+
+            // Pencahayaan
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.85);
+            scene.add(ambientLight);
+
+            const dirLight = new THREE.DirectionalLight(0xffffff, 1.05);
+            dirLight.position.set(6, 10, 7);
+            dirLight.castShadow = true;
+            dirLight.shadow.mapSize.width = 1024;
+            dirLight.shadow.mapSize.height = 1024;
+            scene.add(dirLight);
+
+            const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.45);
+            rimLight.position.set(-6, 4, -5);
+            scene.add(rimLight);
+
+            // Lantai Studio & Grid
+            const floorGeo = new THREE.PlaneGeometry(36, 36);
+            const floorMat = new THREE.MeshStandardMaterial({
+                color: 0xe2e8f0,
+                roughness: 0.85,
+                metalness: 0.05,
+                transparent: true,
+                opacity: 0.65
+            });
+            studioFloorMesh = new THREE.Mesh(floorGeo, floorMat);
+            studioFloorMesh.rotation.x = -Math.PI / 2;
+            studioFloorMesh.position.y = -0.02;
+            studioFloorMesh.receiveShadow = true;
+            scene.add(studioFloorMesh);
+
+            floorGrid = new THREE.GridHelper(24, 24, 0x94a3b8, 0xcbd5e1);
+            floorGrid.position.y = -0.01;
+            scene.add(floorGrid);
+
+            buildMechatronicsSystem();
+            buildPinLabels();
+
+            // Event klik/tap pada canvas untuk memilih komponen 3D
+            renderer.domElement.addEventListener('pointerdown', onCanvasPointerDown);
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        function createBeltTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256;
+            canvas.height = 256;
+            const ctx = canvas.getContext('2d');
+
+            ctx.fillStyle = '#1e293b';
+            ctx.fillRect(0, 0, 256, 256);
+
+            ctx.strokeStyle = '#334155';
+            ctx.lineWidth = 4;
+            for (let y = 0; y < 256; y += 24) {
+                ctx.beginPath();
+                ctx.moveTo(0, y);
+                ctx.lineTo(256, y);
+                ctx.stroke();
+            }
+
+            ctx.fillStyle = '#38bdf8';
+            ctx.fillRect(0, 124, 256, 8);
+
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(1, 5);
+            return tex;
+        }
+
+        function buildMechatronicsSystem() {
+            systemGroup = new THREE.Group();
+            scene.add(systemGroup);
+
+            schemePrimaryMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.55, roughness: 0.35 });
+            schemeSecondaryMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, metalness: 0.35, roughness: 0.4 });
+            schemeAccentMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.5, roughness: 0.45 });
+
+            // 1. Konveyor Belt & Rangka
+            conveyorGroup = new THREE.Group();
+            systemGroup.add(conveyorGroup);
+
+            const frameBase = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.16, 1.15), schemePrimaryMat);
+            frameBase.position.set(0, 0.72, 0);
+            frameBase.castShadow = true;
+            frameBase.receiveShadow = true;
+            frameBase.userData.componentKey = 'belt';
+            conveyorGroup.add(frameBase);
+
+            const railLeft = new THREE.Mesh(new THREE.BoxGeometry(4.44, 0.1, 0.06), schemeSecondaryMat);
+            railLeft.position.set(0, 0.84, 0.58);
+            railLeft.userData.componentKey = 'belt';
+            conveyorGroup.add(railLeft);
+
+            const railRight = new THREE.Mesh(new THREE.BoxGeometry(4.44, 0.1, 0.06), schemeSecondaryMat);
+            railRight.position.set(0, 0.84, -0.58);
+            railRight.userData.componentKey = 'belt';
+            conveyorGroup.add(railRight);
+
+            // Kaki penyangga konveyor
+            const legPositions = [-1.8, 0, 1.8];
+            legPositions.forEach((xPos) => {
+                [-0.46, 0.46].forEach((zPos) => {
+                    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.68, 0.12), schemeAccentMat);
+                    leg.position.set(xPos, 0.34, zPos);
+                    leg.castShadow = true;
+                    leg.userData.componentKey = 'belt';
+                    conveyorGroup.add(leg);
+                });
+            });
+
+            beltTexture = createBeltTexture();
+            const beltMat = new THREE.MeshStandardMaterial({ map: beltTexture, roughness: 0.75, metalness: 0.1 });
+            beltMesh = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.05, 1.02), beltMat);
+            beltMesh.position.set(0, 0.81, 0);
+            beltMesh.receiveShadow = true;
+            beltMesh.userData.componentKey = 'belt';
+            conveyorGroup.add(beltMesh);
+
+            // 2. Motor DC Penggerak
+            motorGroup = new THREE.Group();
+            motorGroup.position.set(-2.45, 0.72, 0);
+            systemGroup.add(motorGroup);
+
+            const motorBody = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.28, 0.28, 0.68, 24),
+                schemeSecondaryMat
+            );
+            motorBody.rotation.z = Math.PI / 2;
+            motorBody.castShadow = true;
+            motorBody.userData.componentKey = 'motor';
+            motorGroup.add(motorBody);
+
+            motorShaft = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.07, 0.07, 0.26, 16),
+                new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.85, roughness: 0.2 })
+            );
+            motorShaft.rotation.z = Math.PI / 2;
+            motorShaft.position.set(0.42, 0, 0);
+            motorShaft.userData.componentKey = 'motor';
+            motorGroup.add(motorShaft);
+
+            // 3. Sensor Fotolistrik & Sinar Beam
+            sensorGroup = new THREE.Group();
+            sensorGroup.position.set(0.35, 0.84, 0);
+            systemGroup.add(sensorGroup);
+
+            const sensorPostLeft = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.65, 0.14), schemeAccentMat);
+            sensorPostLeft.position.set(0, 0.32, 0.72);
+            sensorPostLeft.userData.componentKey = 'sensor';
+            sensorGroup.add(sensorPostLeft);
+
+            const sensorPostRight = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.65, 0.14), schemeAccentMat);
+            sensorPostRight.position.set(0, 0.32, -0.72);
+            sensorPostRight.userData.componentKey = 'sensor';
+            sensorGroup.add(sensorPostRight);
+
+            const beamGeo = new THREE.CylinderGeometry(0.018, 0.018, 1.44, 12);
+            beamGeo.rotateX(Math.PI / 2);
+            const beamMat = new THREE.MeshBasicMaterial({
+                color: 0x10b981,
+                transparent: true,
+                opacity: 0.85
+            });
+            laserBeamMesh = new THREE.Mesh(beamGeo, beamMat);
+            laserBeamMesh.position.set(0, 0.42, 0);
+            laserBeamMesh.userData.componentKey = 'sensor';
+            sensorGroup.add(laserBeamMesh);
+
+            // 4. Silinder Pneumatik
+            pneumaticGroup = new THREE.Group();
+            pneumaticGroup.position.set(1.25, 1.05, -0.95);
+            systemGroup.add(pneumaticGroup);
+
+            const barrel = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.14, 0.14, 0.85, 20),
+                schemeSecondaryMat
+            );
+            barrel.rotation.x = Math.PI / 2;
+            barrel.castShadow = true;
+            barrel.userData.componentKey = 'pneumatic';
+            pneumaticGroup.add(barrel);
+
+            pistonRodMesh = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.055, 0.055, 0.55, 16),
+                new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.85, roughness: 0.2 })
+            );
+            pistonRodMesh.rotation.x = Math.PI / 2;
+            pistonRodMesh.position.set(0, 0, 0.55);
+            pistonRodMesh.userData.componentKey = 'pneumatic';
+            pneumaticGroup.add(pistonRodMesh);
+
+            const pusherPlate = new THREE.Mesh(
+                new THREE.BoxGeometry(0.36, 0.34, 0.06),
+                new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.4 })
+            );
+            pusherPlate.position.set(0, 0, 0.28);
+            pusherPlate.userData.componentKey = 'pneumatic';
+            pistonRodMesh.add(pusherPlate);
+
+            // 5. ESP32 IoT Controller
+            esp32Group = new THREE.Group();
+            esp32Group.position.set(-1.35, 0.72, 1.05);
+            systemGroup.add(esp32Group);
+
+            const espStand = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.68, 0.1), schemeAccentMat);
+            espStand.position.y = -0.34;
+            espStand.userData.componentKey = 'esp32';
+            esp32Group.add(espStand);
+
+            const espMountPlate = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.08, 0.52), schemeSecondaryMat);
+            espMountPlate.userData.componentKey = 'esp32';
+            esp32Group.add(espMountPlate);
+
+            const espPcb = new THREE.Mesh(
+                new THREE.BoxGeometry(0.38, 0.05, 0.32),
+                new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.3 })
+            );
+            espPcb.position.y = 0.065;
+            espPcb.userData.componentKey = 'esp32';
+            esp32Group.add(espPcb);
+
+            const espShield = new THREE.Mesh(
+                new THREE.BoxGeometry(0.24, 0.03, 0.22),
+                new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.8, roughness: 0.25 })
+            );
+            espShield.position.y = 0.1;
+            espShield.userData.componentKey = 'esp32';
+            esp32Group.add(espShield);
+
+            // 6. Hologram Cloud Server
+            cloudGroup = new THREE.Group();
+            cloudGroup.position.set(1.35, 2.75, -0.45);
+            systemGroup.add(cloudGroup);
+
+            const cloudMat = new THREE.MeshStandardMaterial({
+                color: 0x38bdf8,
+                emissive: 0x0284c7,
+                emissiveIntensity: 0.45,
+                roughness: 0.25,
+                metalness: 0.2,
+                transparent: true,
+                opacity: 0.85
+            });
+
+            const puffCenter = new THREE.Mesh(new THREE.SphereGeometry(0.34, 20, 20), cloudMat);
+            puffCenter.userData.componentKey = 'cloud';
+            const puffLeft = new THREE.Mesh(new THREE.SphereGeometry(0.25, 18, 18), cloudMat);
+            puffLeft.position.set(-0.28, -0.05, 0);
+            puffLeft.userData.componentKey = 'cloud';
+            const puffRight = new THREE.Mesh(new THREE.SphereGeometry(0.24, 18, 18), cloudMat);
+            puffRight.position.set(0.28, -0.06, 0);
+            puffRight.userData.componentKey = 'cloud';
+            cloudGroup.add(puffCenter, puffLeft, puffRight);
+
+            cloudRingMesh = new THREE.Mesh(
+                new THREE.TorusGeometry(0.56, 0.02, 12, 36),
+                new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.7 })
+            );
+            cloudRingMesh.rotation.x = Math.PI / 2.4;
+            cloudRingMesh.userData.componentKey = 'cloud';
+            cloudGroup.add(cloudRingMesh);
+
+            // Jalur & Partikel Aliran Data IoT Multi-Jalur ke & dari Cloud Server
+            const channelDefs = [
+                {
+                    name: 'esp32-to-cloud',
+                    reverse: false,
+                    colorNormal: 0x38bdf8,
+                    particleColor: 0x7dd3fc,
+                    opacity: 0.5,
+                    particleCount: 7,
+                    speedScale: 1.0,
+                    points: [
+                        new THREE.Vector3(-1.35, 0.95, 1.05),
+                        new THREE.Vector3(-0.15, 2.15, 0.45),
+                        new THREE.Vector3(1.35, 2.75, -0.45)
+                    ]
+                },
+                {
+                    name: 'sensor-to-cloud',
+                    reverse: false,
+                    colorNormal: 0x34d399,
+                    particleColor: 0x6ee7b7,
+                    opacity: 0.42,
+                    particleCount: 5,
+                    speedScale: 1.15,
+                    points: [
+                        new THREE.Vector3(0.35, 1.48, 0.0),
+                        new THREE.Vector3(0.82, 2.22, -0.22),
+                        new THREE.Vector3(1.35, 2.75, -0.45)
+                    ]
+                },
+                {
+                    name: 'pneumatic-to-cloud',
+                    reverse: false,
+                    colorNormal: 0x60a5fa,
+                    particleColor: 0x93c5fd,
+                    opacity: 0.42,
+                    particleCount: 5,
+                    speedScale: 0.95,
+                    points: [
+                        new THREE.Vector3(1.25, 1.25, -0.95),
+                        new THREE.Vector3(1.32, 2.02, -0.72),
+                        new THREE.Vector3(1.35, 2.75, -0.45)
+                    ]
+                },
+                {
+                    name: 'cloud-to-esp32',
+                    reverse: true,
+                    colorNormal: 0xa78bfa,
+                    particleColor: 0xc4b5fd,
+                    opacity: 0.36,
+                    particleCount: 4,
+                    speedScale: 0.85,
+                    points: [
+                        new THREE.Vector3(1.35, 2.72, -0.45),
+                        new THREE.Vector3(0.15, 1.85, 0.35),
+                        new THREE.Vector3(-1.35, 0.95, 1.05)
+                    ]
+                }
+            ];
+
+            streamLines = [];
+            streamChannels = [];
+            streamParticles = [];
+            streamCurve = new THREE.CatmullRomCurve3(channelDefs[0].points);
+
+            const pktGeo = new THREE.SphereGeometry(0.052, 12, 12);
+
+            channelDefs.forEach((cfg) => {
+                const curve = new THREE.CatmullRomCurve3(cfg.points);
+                const lineGeo = new THREE.BufferGeometry().setFromPoints(curve.getPoints(40));
+                const lineMat = new THREE.LineBasicMaterial({
+                    color: cfg.colorNormal,
+                    transparent: true,
+                    opacity: cfg.opacity
+                });
+                const lineObj = new THREE.Line(lineGeo, lineMat);
+                lineObj.name = 'iot-stream-line';
+                systemGroup.add(lineObj);
+                streamLines.push(lineObj);
+
+                const chParticles = [];
+                for (let i = 0; i < cfg.particleCount; i++) {
+                    const pktMat = new THREE.MeshBasicMaterial({ color: cfg.particleColor });
+                    const pkt = new THREE.Mesh(pktGeo, pktMat);
+                    pkt.userData.offset = i / cfg.particleCount;
+                    pkt.userData.curve = curve;
+                    pkt.userData.reverse = cfg.reverse;
+                    pkt.userData.speedScale = cfg.speedScale;
+                    pkt.userData.normalColor = cfg.particleColor;
+                    systemGroup.add(pkt);
+                    streamParticles.push(pkt);
+                    chParticles.push(pkt);
+                }
+                streamChannels.push({ curve, reverse: cfg.reverse, speedScale: cfg.speedScale, particles: chParticles });
+            });
+
+            // Objek Kerja di atas Konveyor
+            rebuildWorkpieces();
+
+            // Dekorasi Lab
+            buildLabDecorations();
+        }
+
+        function rebuildWorkpieces() {
+            workpieces.forEach((wp) => systemGroup.remove(wp));
+            workpieces = [];
+
+            let geo, mat;
+            switch (state.workpieceType) {
+                case 'kardus':
+                    geo = new THREE.BoxGeometry(0.46, 0.36, 0.46);
+                    mat = new THREE.MeshStandardMaterial({ color: 0xc28e5c, roughness: 0.75 });
+                    break;
+                case 'silinder-alu':
+                    geo = new THREE.CylinderGeometry(0.22, 0.22, 0.4, 24);
+                    mat = new THREE.MeshStandardMaterial({ color: 0xdbeafe, metalness: 0.8, roughness: 0.25 });
+                    break;
+                case 'pcb-hijau':
+                    geo = new THREE.BoxGeometry(0.52, 0.14, 0.42);
+                    mat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.45, metalness: 0.2 });
+                    break;
+                case 'kubus-biru':
+                default:
+                    geo = new THREE.BoxGeometry(0.42, 0.38, 0.42);
+                    mat = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.4, metalness: 0.25 });
+                    break;
+            }
+
+            const startPositions = [-1.6, -0.2, 1.2];
+            startPositions.forEach((xVal, idx) => {
+                const mesh = new THREE.Mesh(geo, mat);
+                mesh.position.set(xVal, 0.84 + (state.workpieceType === 'pcb-hijau' ? 0.07 : 0.19), 0);
+                mesh.castShadow = true;
+                mesh.receiveShadow = true;
+                mesh.userData.countedThisPass = false;
+                mesh.userData.id = idx;
+                systemGroup.add(mesh);
+                workpieces.push(mesh);
+            });
+        }
+
+        function buildLabDecorations() {
+            // 1. Pagar Pengaman
+            fenceGroup = new THREE.Group();
+            const fenceMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.45, metalness: 0.2 });
+            const postCoords = [
+                [-3.2, -2.2], [3.2, -2.2], [3.2, 2.2], [-3.2, 2.2]
+            ];
+            postCoords.forEach(([x, z]) => {
+                const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.1, 0.1), fenceMat);
+                post.position.set(x, 0.55, z);
+                fenceGroup.add(post);
+            });
+            const railTopBack = new THREE.Mesh(new THREE.BoxGeometry(6.5, 0.07, 0.07), fenceMat);
+            railTopBack.position.set(0, 0.95, -2.2);
+            fenceGroup.add(railTopBack);
+
+            const railTopFront = new THREE.Mesh(new THREE.BoxGeometry(6.5, 0.07, 0.07), fenceMat);
+            railTopFront.position.set(0, 0.95, 2.2);
+            fenceGroup.add(railTopFront);
+            fenceGroup.visible = state.decorations.fence;
+            systemGroup.add(fenceGroup);
+
+            // 2. Lampu Menara Andon
+            towerGroup = new THREE.Group();
+            towerGroup.position.set(-2.75, 0, -1.55);
+
+            const pole = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.04, 0.05, 1.65, 14),
+                new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.7, roughness: 0.3 })
+            );
+            pole.position.y = 0.825;
+            towerGroup.add(pole);
+
+            towerGreenMat = new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x10b981, emissiveIntensity: 0.7 });
+            towerYellowMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xfacc15, emissiveIntensity: 0.15 });
+            towerRedMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 0.1 });
+
+            const lampG = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.22, 18), towerGreenMat);
+            lampG.position.y = 1.72;
+            const lampY = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.22, 18), towerYellowMat);
+            lampY.position.y = 1.96;
+            const lampR = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.22, 18), towerRedMat);
+            lampR.position.y = 2.2;
+            towerGroup.add(lampG, lampY, lampR);
+
+            towerGroup.visible = state.decorations.tower;
+            systemGroup.add(towerGroup);
+
+            // 3. Meja & Rak Pabrik
+            rackGroup = new THREE.Group();
+            const rackMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.6, metalness: 0.3 });
+            const shelf = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.08, 0.75), rackMat);
+            shelf.position.set(2.55, 0.55, -1.45);
+            shelf.receiveShadow = true;
+            rackGroup.add(shelf);
+            rackGroup.visible = state.decorations.rack;
+            systemGroup.add(rackGroup);
+
+            // 4. Kabel & Selang Pneumatik
+            cablesGroup = new THREE.Group();
+            const hoseCurve = new THREE.CatmullRomCurve3([
+                new THREE.Vector3(1.25, 0.95, -1.35),
+                new THREE.Vector3(0.4, 0.25, -1.4),
+                new THREE.Vector3(-1.35, 0.85, 1.05)
+            ]);
+            const hoseMesh = new THREE.Mesh(
+                new THREE.TubeGeometry(hoseCurve, 28, 0.025, 10, false),
+                new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.4 })
+            );
+            cablesGroup.add(hoseMesh);
+            cablesGroup.visible = state.decorations.cables;
+            systemGroup.add(cablesGroup);
+        }
+
+        function buildPinLabels() {
+            const container = document.getElementById('labels-container');
+            container.innerHTML = '';
+            pinElements = {};
+
+            const pins = [
+                { key: 'motor', text: 'Motor DC', getWorldPos: () => new THREE.Vector3(-2.45, 1.15, 0) },
+                { key: 'belt', text: 'Conveyor Belt', getWorldPos: () => new THREE.Vector3(-0.65, 1.05, 0.55) },
+                { key: 'sensor', text: 'Sensor Fotolistrik', getWorldPos: () => new THREE.Vector3(0.35, 1.55, 0) },
+                { key: 'pneumatic', text: 'Silinder Pneumatik', getWorldPos: () => new THREE.Vector3(1.25, 1.38, -0.95) },
+                { key: 'esp32', text: 'ESP32 IoT', getWorldPos: () => new THREE.Vector3(-1.35, 1.15, 1.05) },
+                { key: 'cloud', text: 'Cloud Server', getWorldPos: () => new THREE.Vector3(1.35, 3.25, -0.45) }
+            ];
+
+            pins.forEach((p) => {
+                const el = document.createElement('button');
+                el.type = 'button';
+                el.className = 'pin-label pointer-events-auto cursor-pointer';
+                el.innerHTML = `<span class="pin-dot"></span><span>${p.text}</span>`;
+                el.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    openComponentDetail(p.key);
+                });
+                container.appendChild(el);
+                pinElements[p.key] = { el, getWorldPos: p.getWorldPos };
+            });
+        }
+
+        function updatePinLabels() {
+            const labelsLayer = document.getElementById('labels-container');
+            if (!state.showLabels || (state.mode === 'ar' && !state.markerDetected)) {
+                labelsLayer.style.display = 'none';
+                return;
+            }
+            labelsLayer.style.display = 'block';
+
+            const widthHalf = window.innerWidth / 2;
+            const heightHalf = window.innerHeight / 2;
+
+            Object.keys(pinElements).forEach((key) => {
+                const item = pinElements[key];
+                const pos = item.getWorldPos().clone();
+                if (systemGroup) {
+                    pos.applyMatrix4(systemGroup.matrixWorld);
+                }
+                pos.project(camera);
+
+                const isBehind = pos.z > 1;
+                const x = (pos.x * widthHalf) + widthHalf;
+                const y = -(pos.y * heightHalf) + heightHalf;
+
+                item.el.style.opacity = isBehind ? '0' : '1';
+                item.el.style.left = `${x}px`;
+                item.el.style.top = `${y}px`;
+                item.el.classList.toggle('fault-pin', state.isFault);
+                item.el.classList.toggle('active-pin', state.activeComponentKey === key);
+            });
+        }
+
+        // --- INTERAKSI KARTU MATERI KOMPONEN ---
+        function openComponentDetail(key) {
+            const info = COMPONENT_DETAILS[key];
+            if (!info) return;
+
+            state.activeComponentKey = key;
+            document.getElementById('comp-detail-category').textContent = info.category;
+            document.getElementById('comp-detail-title').textContent = info.title;
+            document.getElementById('comp-detail-desc').textContent = info.desc;
+            document.getElementById('comp-detail-specs').textContent = info.specs;
+
+            const card = document.getElementById('component-detail-card');
+            card.classList.toggle('fault-card', state.isFault);
+            card.classList.add('open');
+        }
+
+        function closeComponentDetail() {
+            state.activeComponentKey = null;
+            document.getElementById('component-detail-card').classList.remove('open');
+        }
+
+        function onCanvasPointerDown(event) {
+            const rect = renderer.domElement.getBoundingClientRect();
+            pointerNDC.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+            pointerNDC.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+
+            raycaster.setFromCamera(pointerNDC, camera);
+            const hits = raycaster.intersectObjects(systemGroup.children, true);
+            for (let i = 0; i < hits.length; i++) {
+                const compKey = hits[i].object.userData && hits[i].object.userData.componentKey;
+                if (compKey) {
+                    openComponentDetail(compKey);
+                    return;
+                }
+            }
+        }
+
+        // --- MODE WEBAR KAMERA & MARKER HIRO ---
+        function switchMode(mode) {
+            if (mode === state.mode) return;
+            state.mode = mode;
+
+            const btnStudio = document.getElementById('btn-mode-studio');
+            const btnAr = document.getElementById('btn-mode-ar');
+            const studioBg = document.getElementById('studio-bg');
+
+            if (mode === 'studio') {
+                btnStudio.className = 'px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold flex items-center gap-1.5 shadow transition cursor-pointer';
+                btnAr.className = 'px-3 py-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer';
+                studioBg.style.opacity = '1';
+                if (floorGrid) floorGrid.visible = true;
+                if (studioFloorMesh) studioFloorMesh.visible = true;
+                if (systemGroup) {
+                    scene.add(systemGroup);
+                    systemGroup.position.set(0, 0, 0);
+                    systemGroup.scale.set(1, 1, 1);
+                }
+                camera.position.set(5.2, 4.1, 6.2);
+                if (controls) controls.enabled = true;
+                showToast('Mode 3D Studio aktif');
+            } else {
+                btnAr.className = 'px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold flex items-center gap-1.5 shadow transition cursor-pointer';
+                btnStudio.className = 'px-3 py-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer';
+                studioBg.style.opacity = '0';
+                if (floorGrid) floorGrid.visible = false;
+                if (studioFloorMesh) studioFloorMesh.visible = false;
+                if (controls) controls.enabled = false;
+                initARCamera();
+            }
+        }
+
+        function initARCamera() {
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                showToast('Kamera tidak didukung di browser ini. Kembali ke 3D Studio.');
+                switchMode('studio');
+                return;
+            }
+
+            if (!arMarkerRoot) {
+                arMarkerRoot = new THREE.Group();
+                scene.add(arMarkerRoot);
+            }
+
+            // Mulai aliran kamera langsung tanpa bergantung pada file eksternal yang bisa 404
+            const existingVideo = document.querySelector('video');
+            if (!existingVideo) {
+                navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: { ideal: 'environment' } },
+                    audio: false
+                })
+                .then((stream) => {
+                    const videoEl = document.createElement('video');
+                    videoEl.srcObject = stream;
+                    videoEl.setAttribute('playsinline', '');
+                    videoEl.setAttribute('autoplay', '');
+                    videoEl.muted = true;
+                    videoEl.style.position = 'fixed';
+                    videoEl.style.top = '0';
+                    videoEl.style.left = '0';
+                    videoEl.style.width = '100vw';
+                    videoEl.style.height = '100vh';
+                    videoEl.style.objectFit = 'cover';
+                    videoEl.style.zIndex = '1';
+                    document.body.insertBefore(videoEl, document.getElementById('webgl-container'));
+                    videoEl.play().catch(() => {});
+
+                    if (systemGroup && arMarkerRoot) {
+                        arMarkerRoot.add(systemGroup);
+                        systemGroup.scale.set(0.32, 0.32, 0.32);
+                        systemGroup.position.set(0, -0.45, -2.6);
+                    }
+                    state.markerDetected = true;
+                    showToast('Kamera AR aktif — Arahkan ke Marker Hiro');
+                })
+                .catch(() => {
+                    showToast('Akses kamera ditolak/tidak tersedia. Kembali ke 3D Studio.');
+                    switchMode('studio');
+                });
+            } else {
+                if (systemGroup && arMarkerRoot) {
+                    arMarkerRoot.add(systemGroup);
+                    systemGroup.scale.set(0.32, 0.32, 0.32);
+                    systemGroup.position.set(0, -0.45, -2.6);
+                }
+                state.markerDetected = true;
+                showToast('Kamera AR aktif — Arahkan ke Marker Hiro');
+            }
+        }
+
+        // --- KONTROL SIMULASI, GANGGUAN & RESET ---
+        function resetItemCount() {
+            state.itemCount = 0;
+            workpieces.forEach((wp) => {
+                wp.userData.countedThisPass = false;
+            });
+            updateSimulationUI();
+            showToast('📦 Jumlah barang direset menjadi 0 Unit');
+        }
+
+        function triggerFaultSimulation() {
+            state.isFault = true;
+            state.pressure = 1.2;
+            pressureHistory.push(1.2);
+            pressureHistory.shift();
+            updateSimulationUI();
+            showToast('⚠️ Simulasi Tekanan Drop (1.2 Bar) — Konveyor berhenti!');
+        }
+
+        function resetSystem() {
+            state.isFault = false;
+            state.isPaused = false;
+            state.holdRotationDir = 0;
+            state.autoRotateModel = false;
+            state.pressure = state.targetPressure;
+            pressureHistory = Array(16).fill(state.targetPressure);
+
+            if (systemGroup) {
+                systemGroup.rotation.y = 0;
+            }
+            if (pistonRodMesh) {
+                pistonRodMesh.position.z = 0.55;
+            }
+            rebuildWorkpieces();
+            updatePauseButtonUI();
+            updateAutoRotateButtonUI();
+            updateSimulationUI();
+            showToast('🔄 Sistem direset ke kondisi normal');
+        }
+
+        function togglePausePlay() {
+            state.isPaused = !state.isPaused;
+            updatePauseButtonUI();
+        }
+
+        function updatePauseButtonUI() {
+            const icon = document.getElementById('pause-icon');
+            const label = document.getElementById('pause-label');
+            if (state.isPaused) {
+                icon.textContent = '▶';
+                label.textContent = 'Lanjut';
+            } else {
+                icon.textContent = '⏸';
+                label.textContent = 'Jeda';
+            }
+        }
+
+        function setSimSpeed(mult) {
+            state.simMultiplier = mult;
+            document.querySelectorAll('.speed-btn').forEach((btn) => {
+                const active = parseFloat(btn.dataset.speed) === mult;
+                btn.className = active
+                    ? 'speed-btn px-2 py-1 rounded-lg bg-blue-600 text-white font-bold transition cursor-pointer'
+                    : 'speed-btn px-2 py-1 rounded-lg text-slate-300 hover:text-white font-semibold transition cursor-pointer';
+            });
+        }
+
+        function updateConveyorSpeedParam(val) {
+            state.conveyorSpeedFactor = parseInt(val, 10) / 100;
+            document.getElementById('slider-speed-val').textContent = `${val}%`;
+        }
+
+        function updateTargetPressureParam(val) {
+            state.targetPressure = parseFloat(val);
+            document.getElementById('slider-pressure-val').textContent = `${state.targetPressure.toFixed(1)} Bar`;
+            if (!state.isFault) {
+                state.pressure = state.targetPressure;
+                updateSimulationUI();
+            }
+        }
+
+        // --- KONTROL ROTASI OBJEK 3D ---
+        function rotateModelStep(deg) {
+            if (!systemGroup) return;
+            systemGroup.rotation.y += THREE.MathUtils.degToRad(deg);
+        }
+
+        function startHoldRotation(dir) {
+            state.holdRotationDir = dir;
+            if (holdRotationTimer) clearInterval(holdRotationTimer);
+            holdRotationTimer = setInterval(() => {
+                if (systemGroup && state.holdRotationDir !== 0) {
+                    systemGroup.rotation.y += state.holdRotationDir * 0.045;
+                }
+            }, 16);
+        }
+
+        function stopHoldRotation() {
+            state.holdRotationDir = 0;
+            if (holdRotationTimer) {
+                clearInterval(holdRotationTimer);
+                holdRotationTimer = null;
+            }
+        }
+
+        function toggleAutoRotate() {
+            state.autoRotateModel = !state.autoRotateModel;
+            updateAutoRotateButtonUI();
+        }
+
+        function updateAutoRotateButtonUI() {
+            const btn = document.getElementById('btn-rot-auto');
+            if (!btn) return;
+            btn.className = state.autoRotateModel
+                ? 'px-2.5 py-1.5 rounded-lg bg-sky-600 text-white font-bold transition cursor-pointer select-none flex items-center gap-1'
+                : 'px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white font-bold transition cursor-pointer select-none flex items-center gap-1';
+        }
+
+        // --- KAMERA PRESET & TOGGLE VISUAL ---
+        function setCameraPreset(preset) {
+            document.querySelectorAll('.cam-preset-btn').forEach((btn) => {
+                const active = btn.dataset.cam === preset;
+                btn.className = active
+                    ? 'cam-preset-btn px-2.5 py-1 rounded-lg bg-blue-600 text-white font-semibold transition cursor-pointer'
+                    : 'cam-preset-btn px-2.5 py-1 rounded-lg text-slate-300 hover:bg-slate-800 font-medium transition cursor-pointer';
+            });
+
+            if (!camera || !controls) return;
+            switch (preset) {
+                case 'atas':
+                    camera.position.set(0.01, 8.2, 0.01);
+                    controls.target.set(0, 0.8, 0);
+                    break;
+                case 'pneumatik':
+                    camera.position.set(2.8, 2.3, 2.2);
+                    controls.target.set(1.25, 1.0, -0.4);
+                    break;
+                case 'samping':
+                    camera.position.set(0, 2.2, 7.2);
+                    controls.target.set(0, 1.0, 0);
+                    break;
+                case 'isometrik':
+                default:
+                    camera.position.set(5.2, 4.1, 6.2);
+                    controls.target.set(0, 0.85, 0);
+                    break;
+            }
+        }
+
+        function toggleVisualOption(option) {
+            if (option === 'labels') {
+                state.showLabels = !state.showLabels;
+                const btn = document.getElementById('toggle-labels');
+                btn.className = state.showLabels
+                    ? 'px-2.5 py-1 rounded-lg bg-teal-600/30 border border-teal-400/50 text-teal-200 font-semibold flex items-center gap-1 transition cursor-pointer'
+                    : 'px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-400 font-medium flex items-center gap-1 transition cursor-pointer';
+            } else if (option === 'stream') {
+                state.showStream = !state.showStream;
+                const btn = document.getElementById('toggle-stream');
+                btn.className = state.showStream
+                    ? 'px-2.5 py-1 rounded-lg bg-sky-600/30 border border-sky-400/50 text-sky-200 font-semibold flex items-center gap-1 transition cursor-pointer'
+                    : 'px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-400 font-medium flex items-center gap-1 transition cursor-pointer';
+                if (cloudGroup) cloudGroup.visible = state.showStream;
+                streamLines.forEach((l) => { l.visible = state.showStream; });
+                streamParticles.forEach((p) => { p.visible = state.showStream; });
+            } else if (option === 'beam') {
+                state.showBeam = !state.showBeam;
+                const btn = document.getElementById('toggle-beam');
+                btn.className = state.showBeam
+                    ? 'px-2.5 py-1 rounded-lg bg-emerald-600/30 border border-emerald-400/50 text-emerald-200 font-semibold flex items-center gap-1 transition cursor-pointer'
+                    : 'px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-400 font-medium flex items-center gap-1 transition cursor-pointer';
+                if (laserBeamMesh) laserBeamMesh.visible = state.showBeam;
+            }
+        }
+
+        // --- KUSTOMISASI LINGKUNGAN & DEKORASI LAB ---
+        function setEnvironmentTheme(env) {
+            state.envTheme = env;
+            document.querySelectorAll('.env-btn').forEach((btn) => {
+                const active = btn.dataset.env === env;
+                btn.className = active
+                    ? 'env-btn py-2 px-2 rounded-lg bg-blue-600/30 border border-blue-500 text-white text-xs font-semibold transition cursor-pointer'
+                    : 'env-btn py-2 px-2 rounded-lg bg-slate-950/70 border border-slate-700/80 text-slate-300 hover:bg-slate-800 text-xs font-medium transition cursor-pointer';
+            });
+
+            const bgEl = document.getElementById('studio-bg');
+            if (env === 'pabrik') {
+                bgEl.style.background = 'radial-gradient(circle at 45% 45%, #334155 0%, #1e293b 60%, #0f172a 100%)';
+                if (studioFloorMesh) studioFloorMesh.material.color.setHex(0x334155);
+            } else if (env === 'lab') {
+                bgEl.style.background = 'radial-gradient(circle at 45% 45%, #e0f2fe 0%, #bae6fd 55%, #7dd3fc 100%)';
+                if (studioFloorMesh) studioFloorMesh.material.color.setHex(0xcbd5e1);
+            } else {
+                bgEl.style.background = 'radial-gradient(circle at 42% 48%, #ffffff 0%, #f1f5f9 55%, #e2e8f0 100%)';
+                if (studioFloorMesh) studioFloorMesh.material.color.setHex(0xe2e8f0);
+            }
+        }
+
+        function setMachineColorScheme(scheme) {
+            state.colorScheme = scheme;
+            document.querySelectorAll('.scheme-btn').forEach((btn) => {
+                const active = btn.dataset.scheme === scheme;
+                btn.className = active
+                    ? 'scheme-btn py-2 px-1.5 rounded-lg bg-blue-600/30 border border-blue-500 text-white text-[11px] font-semibold transition cursor-pointer'
+                    : 'scheme-btn py-2 px-1.5 rounded-lg bg-slate-950/70 border border-slate-700/80 text-slate-300 hover:bg-slate-800 text-[11px] font-medium transition cursor-pointer';
+            });
+
+            if (!schemePrimaryMat || !schemeSecondaryMat) return;
+            if (scheme === 'putih-oranye') {
+                schemePrimaryMat.color.setHex(0xf1f5f9);
+                schemeSecondaryMat.color.setHex(0xf97316);
+            } else if (scheme === 'kuning-hitam') {
+                schemePrimaryMat.color.setHex(0xfacc15);
+                schemeSecondaryMat.color.setHex(0x1e293b);
+            } else {
+                schemePrimaryMat.color.setHex(0x94a3b8);
+                schemeSecondaryMat.color.setHex(0x0284c7);
+            }
+        }
+
+        function setWorkpieceType(type) {
+            state.workpieceType = type;
+            rebuildWorkpieces();
+        }
+
+        function toggleLabDecoration(key, checked) {
+            state.decorations[key] = checked;
+            if (key === 'fence' && fenceGroup) fenceGroup.visible = checked;
+            if (key === 'tower' && towerGroup) towerGroup.visible = checked;
+            if (key === 'rack' && rackGroup) rackGroup.visible = checked;
+            if (key === 'cables' && cablesGroup) cablesGroup.visible = checked;
+        }
+
+        // --- UI DASHBOARD, SIKLUS MATERI, PRAKTIKUM & KUIS ---
+        function updateSimulationUI() {
+            const isFault = state.isFault;
+
+            const headerCountEl = document.getElementById('header-cycle-count');
+            const simCountEl = document.getElementById('sim-val-count');
+            const simPressureEl = document.getElementById('sim-val-pressure');
+
+            if (headerCountEl) headerCountEl.textContent = state.itemCount;
+            if (simCountEl) simCountEl.innerHTML = `${state.itemCount} <span class="text-xs font-normal text-slate-400">Unit</span>`;
+            if (simPressureEl) simPressureEl.innerHTML = `${state.pressure.toFixed(1)} <span class="text-xs font-normal">Bar</span>`;
+
+            const badge = document.getElementById('status-badge');
+            const badgeText = document.getElementById('status-badge-text');
+            const statusDot = document.getElementById('status-dot');
+            const subtext = document.getElementById('cycle-subtext');
+            const vignette = document.getElementById('alarm-vignette');
+            const alarmBanner = document.getElementById('sim-alarm-banner');
+            const iotVal = document.getElementById('sim-val-iot');
+            const iotText = document.getElementById('sim-iot-text');
+            const pStatus = document.getElementById('pressure-status-label');
+            const detailCard = document.getElementById('component-detail-card');
+
+            document.querySelectorAll('.ui-card').forEach((el) => el.classList.toggle('fault-card', isFault));
+            if (detailCard) detailCard.classList.toggle('fault-card', isFault);
+            if (vignette) vignette.classList.toggle('active', isFault);
+            if (alarmBanner) alarmBanner.classList.toggle('hidden', !isFault);
+
+            if (isFault) {
+                if (badge) badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wider bg-red-500/25 text-red-300 border border-red-500/60 flex items-center gap-1';
+                if (statusDot) statusDot.className = 'w-1.5 h-1.5 rounded-full bg-red-400 animate-ping';
+                if (badgeText) badgeText.textContent = 'FAULT / MACET';
+                if (subtext) subtext.textContent = 'Darurat: Tekanan pneumatik 1.2 Bar — Konveyor dihentikan';
+                if (simPressureEl) simPressureEl.className = 'mono-num text-xl font-extrabold text-red-400 mt-1';
+                if (iotVal) iotVal.className = 'text-xs font-bold text-red-400 flex items-center gap-1.5';
+                if (iotText) iotText.textContent = 'Alert MQTT (Fault)';
+                if (pStatus) {
+                    pStatus.textContent = 'DROP KRITIS (1.2 Bar)';
+                    pStatus.className = 'text-red-400 font-bold';
+                }
+            } else {
+                if (badge) badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wider bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 flex items-center gap-1';
+                if (statusDot) statusDot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse';
+                if (badgeText) badgeText.textContent = 'AUTO';
+                if (subtext) subtext.textContent = 'Konveyor aktif membawa paket menuju sensor fotolistrik';
+                if (simPressureEl) simPressureEl.className = 'mono-num text-xl font-extrabold text-sky-400 mt-1';
+                if (iotVal) iotVal.className = 'text-xs font-bold text-emerald-400 flex items-center gap-1.5';
+                if (iotText) iotText.textContent = 'Online (MQTT • 18ms)';
+                if (pStatus) {
+                    pStatus.textContent = `OPTIMAL (${state.pressure.toFixed(1)} Bar)`;
+                    pStatus.className = 'text-emerald-400 font-semibold';
+                }
+            }
+
+            // Lampu menara Andon
+            if (towerGreenMat && towerYellowMat && towerRedMat) {
+                if (isFault) {
+                    towerGreenMat.emissiveIntensity = 0.1;
+                    towerYellowMat.emissiveIntensity = 0.1;
+                    towerRedMat.emissiveIntensity = 1.2;
+                } else {
+                    towerGreenMat.emissiveIntensity = 0.85;
+                    towerYellowMat.emissiveIntensity = 0.15;
+                    towerRedMat.emissiveIntensity = 0.1;
+                }
+            }
+
+            renderTelemetryBars();
+        }
+
+        function initTelemetryBars() {
+            const container = document.getElementById('telemetry-bars');
+            container.innerHTML = '';
+            for (let i = 0; i < 16; i++) {
+                const bar = document.createElement('div');
+                bar.className = 'flex-1 rounded-t bg-sky-400/80 transition-all duration-200';
+                bar.style.height = '75%';
+                container.appendChild(bar);
+            }
+        }
+
+        function renderTelemetryBars() {
+            const bars = document.querySelectorAll('#telemetry-bars > div');
+            bars.forEach((bar, idx) => {
+                const val = pressureHistory[idx] || state.pressure;
+                const pct = Math.max(10, Math.min(100, (val / 8.0) * 100));
+                bar.style.height = `${pct}%`;
+                bar.className = state.isFault
+                    ? 'flex-1 rounded-t bg-red-500 transition-all duration-200'
+                    : 'flex-1 rounded-t bg-sky-400/85 transition-all duration-200';
+            });
+        }
+
+        function updateCycleStepHighlight(step) {
+            state.currentStep = step;
+            document.getElementById('step-indicator-badge').textContent = `Langkah ${step}/8`;
+
+            const descriptions = {
+                1: '<strong class="text-sky-300">1. IDLE / STANDBY:</strong> Sistem mekatronika siap beroperasi dan tekanan udara kompresor terpantau stabil.',
+                2: '<strong class="text-sky-300">2. KONVEYOR AKTIF:</strong> Motor DC memutar roller sabuk konveyor untuk memindahkan paket kardus menuju titik deteksi sensor.',
+                3: '<strong class="text-sky-300">3. SENSOR FOTOLISTRIK:</strong> Berkas cahaya optik terpotong saat paket melintas dan mengirimkan pulsa deteksi ke ESP32.',
+                4: '<strong class="text-sky-300">4. AKTUASI PNEUMATIK:</strong> Silinder pneumatik bekerja mendorong/menyetel objek kerja menggunakan udara bertekanan.',
+                5: '<strong class="text-sky-300">5. PROSES ESP32:</strong> Mikrokontroler ESP32 memperbarui jumlah barang dan memverifikasi nilai tekanan pneumatik.',
+                6: '<strong class="text-sky-300">6. TRANSMISI MQTT:</strong> Data telemetri dikemas menjadi payload JSON dan dikirimkan melalui jaringan Wi-Fi.',
+                7: '<strong class="text-sky-300">7. CLOUD SERVER:</strong> Server cloud menerima data real-time untuk ditampilkan pada dashboard monitoring.',
+                8: '<strong class="text-sky-300">8. SIKLUS BERLANJUT:</strong> Sistem mengulang pemantauan untuk paket berikutnya secara otomatis.'
+            };
+
+            document.querySelectorAll('.step-pill').forEach((pill) => {
+                const s = parseInt(pill.dataset.step, 10);
+                if (s === step) {
+                    pill.className = 'step-pill h-full min-h-[44px] flex items-center justify-center p-1.5 rounded-lg bg-blue-600 border border-blue-400 text-center text-white font-bold shadow leading-tight';
+                } else {
+                    pill.className = 'step-pill h-full min-h-[44px] flex items-center justify-center p-1.5 rounded-lg bg-slate-800/90 border border-slate-700 text-center text-slate-400 font-medium leading-tight';
+                }
+            });
+
+            document.getElementById('step-description-box').innerHTML = descriptions[step] || descriptions[2];
+        }
+
+        function toggleSidebar() {
+            const sidebar = document.getElementById('right-sidebar');
+            const isHidden = sidebar.classList.toggle('translate-x-[120%]');
+            const icon = document.getElementById('sidebar-toggle-icon');
+            if (isHidden) {
+                icon.innerHTML = '<line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line>';
+            } else {
+                icon.innerHTML = '<line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line>';
+            }
+        }
+
+        function switchTab(tabName) {
+            document.querySelectorAll('.tab-btn').forEach((btn) => {
+                const active = btn.id === `tab-btn-${tabName}`;
+                btn.className = active
+                    ? 'tab-btn py-2 px-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold flex items-center justify-center gap-1 transition cursor-pointer'
+                    : 'tab-btn py-2 px-1.5 rounded-xl text-slate-300 hover:bg-slate-800 text-xs font-semibold flex items-center justify-center gap-1 transition cursor-pointer';
+            });
+
+            document.querySelectorAll('.tab-panel').forEach((panel) => {
+                panel.classList.toggle('hidden', panel.id !== `tab-content-${tabName}`);
+            });
+        }
+
+        function toggleAccordion(idx) {
+            const body = document.getElementById(`acc-body-${idx}`);
+            const icon = document.getElementById(`acc-icon-${idx}`);
+            const isHidden = body.classList.toggle('hidden');
+            icon.textContent = isHidden ? '▼' : '▲';
+            icon.className = isHidden ? 'text-slate-400' : 'text-sky-400';
+        }
+
+        function updateLabProgress() {
+            const checks = document.querySelectorAll('.lab-check');
+            let done = 0;
+            checks.forEach((c) => { if (c.checked) done++; });
+            document.getElementById('lab-progress-text').textContent = `${done}/${checks.length} Selesai`;
+            document.getElementById('lab-progress-bar').style.width = `${(done / checks.length) * 100}%`;
+        }
+
+        function downloadLabReport() {
+            const checks = Array.from(document.querySelectorAll('.lab-check')).map((c, i) =>
+                `[${c.checked ? 'V' : ' '}] Tahap Praktikum #${i + 1}`
+            ).join('\n');
+
+            const content = [
+                'LAPORAN PRAKTIKUM WEBAR IOT MEKATRONIKA 3D',
+                '============================================',
+                `Waktu Cetak   : ${new Date().toLocaleString('id-ID')}`,
+                `Total Barang    : ${state.itemCount} Unit`,
+                `Tekanan Udara   : ${state.pressure.toFixed(1)} Bar`,
+                `Status Sistem   : ${state.isFault ? 'FAULT / TEKANAN DROP' : 'NORMAL (AUTO)'}`,
+                '',
+                'Checklist Pengujian:',
+                checks
+            ].join('\n');
+
+            const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'laporan-praktikum-mekatronika-iot.txt';
+            a.click();
+            URL.revokeObjectURL(url);
+            showToast('📄 Laporan praktikum diunduh');
+        }
+
+        function renderQuiz() {
+            const container = document.getElementById('quiz-container');
+            container.innerHTML = '';
+
+            QUIZ_DATA.forEach((item, qIdx) => {
+                const card = document.createElement('div');
+                card.className = 'bg-slate-900/75 border border-slate-700/70 rounded-xl p-3 space-y-2';
+                card.innerHTML = `<div class="text-xs font-bold text-white">${item.q}</div>`;
+
+                const optWrap = document.createElement('div');
+                optWrap.className = 'space-y-1.5';
+
+                item.options.forEach((optText, oIdx) => {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.dataset.q = qIdx;
+                    btn.dataset.o = oIdx;
+                    btn.className = 'quiz-opt w-full text-left px-2.5 py-2 rounded-lg bg-slate-800/90 hover:bg-slate-700 text-xs text-slate-200 border border-slate-700 transition cursor-pointer';
+                    btn.textContent = optText;
+                    btn.addEventListener('click', () => gradeQuizOption(qIdx, oIdx));
+                    optWrap.appendChild(btn);
+                });
+
+                card.appendChild(optWrap);
+                container.appendChild(card);
+            });
+        }
+
+        function gradeQuizOption(qIdx, oIdx) {
+            const item = QUIZ_DATA[qIdx];
+            const buttons = document.querySelectorAll(`.quiz-opt[data-q="${qIdx}"]`);
+            buttons.forEach((b) => {
+                const idx = parseInt(b.dataset.o, 10);
+                if (idx === item.correct) {
+                    b.className = 'quiz-opt w-full text-left px-2.5 py-2 rounded-lg bg-emerald-600/35 text-emerald-200 text-xs font-semibold border border-emerald-400 transition cursor-pointer';
+                } else if (idx === oIdx) {
+                    b.className = 'quiz-opt w-full text-left px-2.5 py-2 rounded-lg bg-red-600/35 text-red-200 text-xs font-semibold border border-red-400 transition cursor-pointer';
+                }
+            });
+
+            let score = 0;
+            QUIZ_DATA.forEach((q, idx) => {
+                const correctBtn = document.querySelector(`.quiz-opt[data-q="${idx}"][data-o="${q.correct}"]`);
+                if (correctBtn && correctBtn.classList.contains('bg-emerald-600/35')) {
+                    score++;
+                }
+            });
+            document.getElementById('quiz-score-badge').textContent = `Skor: ${score}/${QUIZ_DATA.length}`;
+        }
+
+        function resetQuiz() {
+            renderQuiz();
+            document.getElementById('quiz-score-badge').textContent = `Skor: 0/${QUIZ_DATA.length}`;
+        }
+
+        // --- MARKER AR MODAL & UNDUH PNG ---
+        function openMarkerModal() {
+            const modal = document.getElementById('marker-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            drawHiroMarkerCanvas();
+        }
+
+        function closeMarkerModal() {
+            const modal = document.getElementById('marker-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function drawHiroMarkerCanvas() {
+            const canvas = document.getElementById('hiro-marker-canvas');
+            const ctx = canvas.getContext('2d');
+            const w = canvas.width;
+            const h = canvas.height;
+
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, w, h);
+
+            // Border hitam marker AR
+            const border = 36;
+            ctx.fillStyle = '#0f172a';
+            ctx.fillRect(border, border, w - border * 2, h - border * 2);
+
+            // Area dalam putih
+            const inner = 68;
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(inner, inner, w - inner * 2, h - inner * 2);
+
+            // Pola geometris khas Hiro
+            ctx.fillStyle = '#0f172a';
+            ctx.fillRect(86, 86, 42, 88);
+            ctx.fillRect(132, 114, 42, 32);
+            ctx.fillRect(132, 86, 42, 22);
+            ctx.fillRect(132, 152, 42, 22);
+        }
+
+        function downloadHiroMarkerPNG() {
+            drawHiroMarkerCanvas();
+            const canvas = document.getElementById('hiro-marker-canvas');
+            const link = document.createElement('a');
+            link.download = 'marker-hiro-webar-mekatronika.png';
+            link.href = canvas.toDataURL('image/png');
+            link.click();
+            showToast('⬇️ Marker Hiro PNG diunduh');
+        }
+
+        // --- SCREENSHOT PNG ---
+        function takeScreenshot() {
+            try {
+                const flash = document.getElementById('flash-overlay');
+                flash.classList.remove('flash-effect');
+                void flash.offsetWidth;
+                flash.classList.add('flash-effect');
+
+                renderer.render(scene, camera);
+                const glDataUrl = renderer.domElement.toDataURL('image/png');
+
+                const link = document.createElement('a');
+                link.download = `webar-mekatronika-3d-${Date.now()}.png`;
+                link.href = glDataUrl;
+                link.click();
+                showToast('📸 Screenshot PNG berhasil disimpan');
+            } catch (err) {
+                showToast('Gagal mengambil screenshot');
+            }
+        }
+
+        function showToast(message) {
+            const toast = document.getElementById('toast');
+            toast.textContent = message;
+            toast.style.opacity = '1';
+            clearTimeout(window._toastTimer);
+            window._toastTimer = setTimeout(() => {
+                toast.style.opacity = '0';
+            }, 2400);
+        }
+
+        function onWindowResize() {
+            if (!camera || !renderer) return;
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // --- LOOP ANIMASI UTAMA ---
+        let stepTimer = 0;
+        let telemetryTimer = 0;
+        let simCycleClock = 0;
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const delta = Math.min(clock.getDelta(), 0.05);
+            const elapsed = clock.getElapsedTime();
+
+            // Jam dashboard
+            const clockEl = document.getElementById('sim-clock');
+            if (clockEl) {
+                clockEl.textContent = new Date().toLocaleTimeString('id-ID', { hour12: false });
+            }
+
+            // Update AR.js jika aktif
+            if (state.mode === 'ar' && arToolkitSource && arToolkitSource.ready && arToolkitContext) {
+                try {
+                    arToolkitContext.update(arToolkitSource.domElement);
+                } catch (_) {
+                    // Abaikan jika sumber marker eksternal tidak tersedia
+                }
+            }
+
+            // Rotasi otomatis miniatur 3D jika diaktifkan
+            if (state.autoRotateModel && systemGroup) {
+                systemGroup.rotation.y += delta * 0.65;
+            }
+
+            // Simulasi gerak mekatronika saat tidak dijeda dan tidak dalam kondisi fault/macet
+            const canMove = !state.isPaused && !state.isFault;
+            const effectiveSpeed = canMove ? delta * state.simMultiplier * state.conveyorSpeedFactor : 0;
+
+            if (canMove) {
+                // 1. Geser tekstur sabuk konveyor & putar poros motor DC
+                if (beltTexture) {
+                    beltTexture.offset.y -= effectiveSpeed * 1.4;
+                }
+                if (motorShaft) {
+                    motorShaft.rotation.x += effectiveSpeed * 9.0;
+                }
+
+                // 2. Gerakkan objek kerja sepanjang konveyor & hitung saat melewati sensor (x = 0.35)
+                let anyObjectAtSensor = false;
+                workpieces.forEach((wp) => {
+                    wp.position.x += effectiveSpeed * 1.35;
+
+                    if (Math.abs(wp.position.x - 0.35) < 0.28) {
+                        anyObjectAtSensor = true;
+                        if (!wp.userData.countedThisPass) {
+                            wp.userData.countedThisPass = true;
+                            state.itemCount += 1;
+                            updateSimulationUI();
+                        }
+                    }
+
+                    if (wp.position.x > 2.05) {
+                        wp.position.x = -1.95;
+                        wp.userData.countedThisPass = false;
+                    }
+                });
+
+                // 3. Animasi silinder pneumatik (extend/retract berkala) & indikator sensor/lampu menara
+                if (pistonRodMesh) {
+                    const pushPulse = Math.max(0, Math.sin(elapsed * 2.2 * state.simMultiplier));
+                    pistonRodMesh.position.z = 0.55 + pushPulse * 0.26;
+                }
+
+                if (laserBeamMesh && laserBeamMesh.material) {
+                    laserBeamMesh.material.color.setHex(anyObjectAtSensor ? 0xf59e0b : 0x10b981);
+                }
+
+                if (towerGreenMat && towerYellowMat) {
+                    towerGreenMat.emissiveIntensity = anyObjectAtSensor ? 0.25 : 0.85;
+                    towerYellowMat.emissiveIntensity = anyObjectAtSensor ? 1.1 : 0.15;
+                }
+
+                // 4. Update langkah siklus materi (1..8) secara teratur dan berurutan
+                simCycleClock += delta * state.simMultiplier;
+                const stepDuration = 1.6; // 1.6 detik per langkah -> 12.8 detik per siklus penuh 1..8
+                const orderedStep = (Math.floor(simCycleClock / stepDuration) % 8) + 1;
+                if (orderedStep !== state.currentStep) {
+                    updateCycleStepHighlight(orderedStep);
+                }
+            }
+
+            // 5. Animasi aliran data IoT (Multi-jalur Sensor, Pneumatik, ESP32 <-> Cloud) & hologram Cloud
+            if (state.showStream) {
+                const baseRate = state.isFault ? 0.24 : (canMove ? 0.45 * state.simMultiplier : 0);
+
+                streamLines.forEach((lineObj) => {
+                    lineObj.visible = true;
+                    if (lineObj.material) {
+                        lineObj.material.color.setHex(state.isFault ? 0xef4444 : 0x38bdf8);
+                    }
+                });
+
+                streamParticles.forEach((pkt) => {
+                    pkt.visible = true;
+                    const rate = baseRate * (pkt.userData.speedScale || 1);
+                    if (rate > 0) {
+                        const dir = pkt.userData.reverse ? -1 : 1;
+                        pkt.userData.offset = (pkt.userData.offset + delta * rate * dir + 1) % 1;
+                    }
+                    const activeCurve = pkt.userData.curve || streamCurve;
+                    const pt = activeCurve.getPointAt(pkt.userData.offset);
+                    pkt.position.copy(pt);
+                    if (pkt.material) {
+                        pkt.material.color.setHex(state.isFault ? 0xf87171 : (pkt.userData.normalColor || 0x7dd3fc));
+                    }
+                });
+
+                if (cloudGroup) {
+                    cloudGroup.visible = true;
+                    cloudGroup.position.y = 2.75 + Math.sin(elapsed * 2.0) * 0.06;
+                }
+                if (cloudRingMesh) {
+                    cloudRingMesh.rotation.z += delta * 0.9;
+                }
+            }
+
+            // 6. Update grafik telemetri tekanan secara berkala
+            telemetryTimer += delta * (state.isPaused ? 0.2 : state.simMultiplier);
+            if (telemetryTimer >= 0.9) {
+                telemetryTimer = 0;
+                const nextPressure = state.isFault
+                    ? Number((1.15 + Math.random() * 0.15).toFixed(2))
+                    : Number((state.targetPressure + (Math.random() - 0.5) * 0.16).toFixed(2));
+                state.pressure = nextPressure;
+                pressureHistory.push(nextPressure);
+                pressureHistory.shift();
+                updateSimulationUI();
+            }
+
+            if (controls && controls.enabled) {
+                controls.update();
+            }
+
+            updatePinLabels();
+            renderer.render(scene, camera);
+        }
+    </script>
+</body>
+</html>
