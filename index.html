@@ -1,0 +1,2820 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Media Pembelajaran WebAR 3D: Robotic Pick & Place</title>
+  <!-- Tailwind CSS CDN untuk tata letak responsif & modern -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Three.js Core & OrbitControls -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap');
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #e9ecf0;
+      user-select: none;
+    }
+
+    #ar-video-feed {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      z-index: 0;
+      display: none;
+      background: #090d16;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+      touch-action: none;
+    }
+
+    /* Lapisan Hotspot Label 3D Mengambang */
+    #labels-layer {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      pointer-events: none;
+      overflow: hidden;
+    }
+
+    .hotspot-pin {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      pointer-events: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 9999px;
+      background: rgba(15, 23, 42, 0.88);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(56, 189, 248, 0.55);
+      color: #f8fafc;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28);
+      cursor: pointer;
+      transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .hotspot-pin:hover, .hotspot-pin.active {
+      background: #0284c7;
+      border-color: #bae6fd;
+      transform: translate(-50%, -105%) scale(1.06);
+      z-index: 15;
+    }
+
+    .hotspot-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #38bdf8;
+      box-shadow: 0 0 8px #38bdf8;
+    }
+
+    /* Custom Scrollbar untuk Panel UI */
+    .custom-scroll::-webkit-scrollbar {
+      width: 5px;
+      height: 5px;
+    }
+    .custom-scroll::-webkit-scrollbar-track {
+      background: rgba(15, 23, 42, 0.2);
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.35);
+      border-radius: 9999px;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb:hover {
+      background: rgba(148, 163, 184, 0.6);
+    }
+
+    /* Custom Range Slider */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 5px;
+      background: rgba(148, 163, 184, 0.25);
+      border-radius: 999px;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: #3b82f6;
+      border: 2px solid #ffffff;
+      cursor: pointer;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+      transition: transform 0.15s ease;
+    }
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+    }
+
+    .glass-panel {
+      background: rgba(15, 23, 42, 0.84);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 20px 45px rgba(2, 6, 23, 0.32);
+    }
+
+    .mono {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    /* Bingkai Pemindai Kamera AR */
+    .ar-reticle {
+      border: 2px dashed rgba(56, 189, 248, 0.65);
+      box-shadow: inset 0 0 30px rgba(56, 189, 248, 0.12);
+    }
+  </style>
+</head>
+<body class="text-slate-100">
+
+  <!-- Umpan Kamera WebAR Live -->
+  <video id="ar-video-feed" playsinline autoplay muted></video>
+
+  <!-- Kontainer Canvas WebGL Three.js -->
+  <div id="canvas-container"></div>
+
+  <!-- Lapisan Hotspot Label Komponen 3D -->
+  <div id="labels-layer"></div>
+
+  <!-- Overlay Reticle Pemindai AR (Hanya tampil saat Kamera AR aktif & mencari marker) -->
+  <div id="ar-scan-overlay" class="fixed inset-0 z-10 pointer-events-none hidden flex-col items-center justify-center p-6">
+    <div class="w-56 h-56 sm:w-64 sm:h-64 rounded-3xl ar-reticle relative flex items-center justify-center">
+      <div class="absolute -top-1 -left-1 w-7 h-7 border-t-4 border-l-4 border-sky-400 rounded-tl-xl"></div>
+      <div class="absolute -top-1 -right-1 w-7 h-7 border-t-4 border-r-4 border-sky-400 rounded-tr-xl"></div>
+      <div class="absolute -bottom-1 -left-1 w-7 h-7 border-b-4 border-l-4 border-sky-400 rounded-bl-xl"></div>
+      <div class="absolute -bottom-1 -right-1 w-7 h-7 border-b-4 border-r-4 border-sky-400 rounded-br-xl"></div>
+      <span class="text-[11px] font-medium text-sky-200/90 bg-slate-950/70 px-3 py-1 rounded-full text-center">
+        Arahkan kamera ke Kartu Marker HIRO
+      </span>
+    </div>
+  </div>
+
+  <!-- Header & Status HUD Kiri Atas -->
+  <header class="fixed top-3 left-3 right-3 sm:right-auto z-20 flex flex-col gap-2 pointer-events-none">
+    <div class="glass-panel rounded-2xl px-3.5 py-2.5 pointer-events-auto flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-blue-500/25 shrink-0">
+          <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z" />
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-xs sm:text-sm font-bold tracking-tight text-white">WebAR Robotic Pick & Place</h1>
+            <span id="sim-badge" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+              <span id="sim-mode-label">AUTO</span>
+            </span>
+          </div>
+          <p id="status-text" class="text-[11px] text-slate-300 truncate max-w-[230px] sm:max-w-[330px]">
+            Menginisialisasi stasiun kerja 3D...
+          </p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 pl-2 border-l border-white/10">
+        <div class="text-right">
+          <div class="text-[9px] uppercase tracking-wider text-slate-400">Siklus</div>
+          <div id="cycle-counter" class="mono text-sm font-bold text-blue-400 leading-none">0</div>
+        </div>
+        <button id="toggle-panel-btn" title="Buka/Tutup Panel Pembelajaran" class="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition">
+          <svg id="panel-icon-open" class="w-4 h-4 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+          </svg>
+          <svg id="panel-icon-close" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Bar Beralih Mode: 3D Studio vs Kamera WebAR + Tombol Kartu Marker -->
+    <div class="glass-panel rounded-xl px-2 py-1.5 pointer-events-auto flex flex-wrap items-center gap-1.5 w-fit max-w-full">
+      <button id="btn-mode-studio" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-blue-600 text-white transition flex items-center gap-1">
+        <span>🖥️</span><span>3D Studio</span>
+      </button>
+      <button id="btn-mode-ar" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-200 hover:bg-white/10 transition flex items-center gap-1">
+        <span>📷</span><span>Kamera AR</span>
+      </button>
+      <div class="w-px h-4 bg-white/15"></div>
+      <button id="btn-open-marker-modal" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/30 transition flex items-center gap-1">
+        <span>📄</span><span>Lihat / Unduh Marker AR</span>
+      </button>
+    </div>
+
+    <!-- Bar Status Pelacakan & Gestur Interaktif AR (Muncul saat Mode Kamera AR aktif) -->
+    <div id="ar-live-bar" class="hidden glass-panel rounded-xl px-3 py-2 pointer-events-auto flex-col gap-2 max-w-[380px]">
+      <div class="flex items-center justify-between gap-2">
+        <div id="ar-detect-badge" class="flex items-center gap-1.5 text-[11px] font-semibold text-amber-300">
+          <span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span>
+          <span id="ar-detect-text">🔍 Mencari Marker AR...</span>
+        </div>
+        <span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-sky-500/20 text-sky-300 border border-sky-400/30 shrink-0">
+          Mode Scan HIRO
+        </span>
+      </div>
+
+      <!-- Slider Skala & Putar AR + Tombol Reset Posisi -->
+      <div class="grid grid-cols-2 gap-2 pt-1 border-t border-white/10 text-[10px]">
+        <div>
+          <div class="flex justify-between text-slate-300 mb-0.5">
+            <span>Skala AR</span>
+            <span id="ar-scale-val" class="mono text-sky-300 font-semibold">1.0x</span>
+          </div>
+          <input id="ar-scale-slider" type="range" min="0.4" max="2.0" step="0.05" value="1.0" />
+        </div>
+        <div>
+          <div class="flex justify-between text-slate-300 mb-0.5">
+            <span>Putar 360°</span>
+            <span id="ar-rot-val" class="mono text-sky-300 font-semibold">0°</span>
+          </div>
+          <input id="ar-rot-slider" type="range" min="-180" max="180" step="1" value="0" />
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
+        <span class="text-[10px] text-slate-300">
+          💡 Geser 1 jari • Cubit zoom • Putar 2 jari • Ketuk komponen
+        </span>
+        <button id="btn-ar-reset-pose" class="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] text-white font-semibold shrink-0 transition">
+          ↺ Tengah
+        </button>
+      </div>
+    </div>
+
+    <!-- Bar Preset Kamera & Alat Visualisasi Edukatif -->
+    <div id="camera-viz-bar" class="glass-panel rounded-xl px-2 py-1.5 pointer-events-auto flex items-center gap-1 w-fit max-w-full overflow-x-auto custom-scroll">
+      <button data-cam="iso" class="cam-btn px-2 py-1 rounded-lg text-[11px] font-medium bg-blue-600 text-white transition shrink-0">Isometrik</button>
+      <button data-cam="front" class="cam-btn px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:bg-white/10 transition shrink-0">Depan</button>
+      <button data-cam="gripper" class="cam-btn px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:bg-white/10 transition shrink-0">Gripper</button>
+      <button data-cam="top" class="cam-btn px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:bg-white/10 transition shrink-0">Atas</button>
+      <div class="w-px h-4 bg-white/15 mx-0.5 shrink-0"></div>
+      <button id="toggle-labels-btn" class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-cyan-600/80 text-white border border-cyan-400/40 transition shrink-0">🏷️ Label 3D</button>
+      <button id="toggle-envelope-btn" class="px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:bg-white/10 transition shrink-0">🌐 Work Envelope</button>
+      <button id="toggle-trail-btn" class="px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:bg-white/10 transition shrink-0">〰️ Jejak TCP</button>
+    </div>
+
+    <!-- Kartu Inspeksi Komponen (Muncul saat Hotspot Label 3D / Objek diklik) -->
+    <div id="inspector-card" class="hidden glass-panel rounded-2xl p-3.5 pointer-events-auto max-w-[350px] border-cyan-400/40">
+      <div class="flex items-start justify-between gap-2 mb-1.5">
+        <div>
+          <span id="insp-category" class="text-[10px] font-bold uppercase tracking-wider text-cyan-400">Komponen Robotika</span>
+          <h3 id="insp-title" class="text-sm font-bold text-white leading-tight">Nama Komponen</h3>
+        </div>
+        <button id="close-inspector-btn" class="p-1 rounded-lg bg-white/10 hover:bg-white/20 text-slate-300">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+      <p id="insp-desc" class="text-[11px] text-slate-300 leading-relaxed mb-2"></p>
+      <div id="insp-specs" class="bg-slate-950/60 rounded-xl p-2 border border-white/10 text-[10px] mono text-slate-300 space-y-0.5"></div>
+    </div>
+  </header>
+
+  <!-- Panel Pembelajaran & Kontrol Kanan -->
+  <aside id="control-panel" class="fixed top-28 sm:top-3 right-3 bottom-20 sm:bottom-3 w-[calc(100%-24px)] sm:w-[360px] z-20 glass-panel rounded-2xl flex flex-col overflow-hidden transition-all duration-300">
+    <!-- Navigasi Tab Kurikulum -->
+    <div class="grid grid-cols-4 gap-1 p-2 bg-slate-950/50 border-b border-white/10 shrink-0">
+      <button data-tab="tab-materi" class="tab-btn py-1.5 px-1 rounded-xl text-[11px] font-semibold bg-blue-600 text-white transition">📚 Materi</button>
+      <button data-tab="tab-simulasi" class="tab-btn py-1.5 px-1 rounded-xl text-[11px] font-semibold text-slate-300 hover:bg-white/10 transition">🎛️ Simulasi</button>
+      <button data-tab="tab-praktikum" class="tab-btn py-1.5 px-1 rounded-xl text-[11px] font-semibold text-slate-300 hover:bg-white/10 transition">🎯 Praktikum</button>
+      <button data-tab="tab-kuis" class="tab-btn py-1.5 px-1 rounded-xl text-[11px] font-semibold text-slate-300 hover:bg-white/10 transition">📝 Kuis</button>
+    </div>
+
+    <!-- Konten Scrollable -->
+    <div class="flex-1 overflow-y-auto custom-scroll p-3.5 space-y-4">
+
+      <!-- TAB 1: MATERI PEMBELAJARAN & DIAGRAM PLC REAL-TIME -->
+      <div id="tab-materi" class="tab-content space-y-3.5">
+        <div class="p-3 rounded-xl bg-gradient-to-br from-blue-600/20 to-indigo-600/10 border border-blue-400/25">
+          <h2 class="text-xs font-bold text-white mb-1">Sistem Otomasi Robotic Pick & Place</h2>
+          <p class="text-[11px] text-slate-300 leading-relaxed">
+            Sel kerja (*workcell*) ini memadukan lengan robot artikulasi 6-axis, *conveyor belt* pengumpan, sensor optik fotolistrik, dan *parallel gripper* yang dikendalikan secara sekuensial oleh PLC.
+          </p>
+        </div>
+
+        <!-- Diagram Alur Sekuens PLC Real-Time -->
+        <div class="space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-300">Diagram Sekuens PLC (Live)</span>
+            <span class="text-[10px] text-cyan-400 font-medium">8 Langkah Kerja</span>
+          </div>
+          <div id="plc-sequence-list" class="grid grid-cols-2 gap-1.5 text-[10px]">
+            <div data-phase="FEED_CONVEYOR" class="plc-step p-2 rounded-lg border border-white/10 bg-slate-900/60 text-slate-300 transition">1. Feed Conveyor</div>
+            <div data-phase="APPROACH_PICK" class="plc-step p-2 rounded-lg border border-white/10 bg-slate-900/60 text-slate-300 transition">2. Approach Pick</div>
+            <div data-phase="DESCEND_PICK" class="plc-step p-2 rounded-lg border border-white/10 bg-slate-900/60 text-slate-300 transition">3. Descend to Object</div>
+            <div data-phase="GRIP_OBJECT" class="plc-step p-2 rounded-lg border border-white/10 bg-slate-900/60 text-slate-300 transition">4. Close Gripper</div>
+            <div data-phase="LIFT_OBJECT" class="plc-step p-2 rounded-lg border border-white/10 bg-slate-900/60 text-slate-300 transition">5. Lift Payload</div>
+            <div data-phase="MOVE_TO_TRAY" class="plc-step p-2 rounded-lg border border-white/10 bg-slate-900/60 text-slate-300 transition">6. Transit to Tray</div>
+            <div data-phase="DESCEND_PLACE" class="plc-step p-2 rounded-lg border border-white/10 bg-slate-900/60 text-slate-300 transition">7. Place & Release</div>
+            <div data-phase="RETURN_HOME" class="plc-step p-2 rounded-lg border border-white/10 bg-slate-900/60 text-slate-300 transition">8. Return Home</div>
+          </div>
+        </div>
+
+        <!-- Ringkasan Konsep Kunci -->
+        <div class="space-y-2">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-slate-300">Konsep Utama Robotika</span>
+          <div class="p-2.5 rounded-xl bg-slate-900/70 border border-white/10 space-y-1.5 text-[11px] text-slate-300">
+            <p><strong class="text-sky-300">• Forward Kinematics (FK):</strong> Menghitung posisi ujung *gripper* (TCP) berdasarkan sudut tiap motor sendi (<span class="mono">J1–J5</span>).</p>
+            <p><strong class="text-sky-300">• Inverse Kinematics (IK):</strong> Menghitung sudut sendi otomatis agar TCP tepat mencapai koordinat <span class="mono">(X, Y, Z)</span> benda kerja.</p>
+            <p><strong class="text-sky-300">• Sensor Fotolistrik:</strong> Memutus berkas cahaya infra-merah saat objek melintas untuk menghentikan *conveyor* secara presisi.</p>
+          </div>
+        </div>
+
+        <!-- Kustomisasi Furnitur & Lingkungan Lab -->
+        <div class="space-y-2.5 pt-2 border-t border-white/10">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-slate-300">Lingkungan & Furnitur Pabrik</span>
+          <div class="grid grid-cols-3 gap-1.5">
+            <button data-env="studio" class="env-btn p-2 rounded-xl border border-blue-500 bg-blue-600/25 text-white text-[10px] font-semibold transition">Studio</button>
+            <button data-env="factory" class="env-btn p-2 rounded-xl border border-white/10 bg-slate-800/70 text-slate-300 text-[10px] font-semibold transition">Pabrik Epoksi</button>
+            <button data-env="cleanroom" class="env-btn p-2 rounded-xl border border-white/10 bg-slate-800/70 text-slate-300 text-[10px] font-semibold transition">Lab Bersih</button>
+          </div>
+
+          <div class="grid grid-cols-3 gap-1.5">
+            <button data-theme="silver-blue" class="theme-btn p-1.5 rounded-xl border border-blue-500 bg-slate-800 text-white text-[10px] font-semibold transition">Silver-Biru</button>
+            <button data-theme="kuka-orange" class="theme-btn p-1.5 rounded-xl border border-white/10 bg-slate-800/60 text-slate-300 text-[10px] font-semibold transition">Putih-Oranye</button>
+            <button data-theme="fanuc-yellow" class="theme-btn p-1.5 rounded-xl border border-white/10 bg-slate-800/60 text-slate-300 text-[10px] font-semibold transition">Kuning-Hitam</button>
+          </div>
+
+          <div class="flex items-center justify-between gap-2 text-[11px]">
+            <label for="select-workpiece" class="text-slate-300 font-medium">Objek Kerja:</label>
+            <select id="select-workpiece" class="bg-slate-900 border border-white/15 rounded-lg px-2.5 py-1 text-xs text-white outline-none">
+              <option value="blue-cube">Kubus Biru Standar</option>
+              <option value="orange-crate">Kontainer Industri Oranye</option>
+              <option value="metal-cylinder">Silinder Aluminium CNC</option>
+              <option value="multi-color">Sortir Multi-Warna</option>
+            </select>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2 text-[11px] text-slate-300">
+            <label class="flex items-center gap-2 bg-slate-900/60 p-2 rounded-lg border border-white/10 cursor-pointer">
+              <input id="chk-fence" type="checkbox" class="accent-blue-500" />
+              <span>Pagar Safety</span>
+            </label>
+            <label class="flex items-center gap-2 bg-slate-900/60 p-2 rounded-lg border border-white/10 cursor-pointer">
+              <input id="chk-stacklight" type="checkbox" checked class="accent-blue-500" />
+              <span>Stack Light</span>
+            </label>
+            <label class="flex items-center gap-2 bg-slate-900/60 p-2 rounded-lg border border-white/10 cursor-pointer">
+              <input id="chk-furniture" type="checkbox" checked class="accent-blue-500" />
+              <span>Rak Logistik</span>
+            </label>
+            <label class="flex items-center gap-2 bg-slate-900/60 p-2 rounded-lg border border-white/10 cursor-pointer">
+              <input id="chk-cables" type="checkbox" checked class="accent-blue-500" />
+              <span>Selang & Kabel</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: SIMULASI & KONTROL KINEMATIKA -->
+      <div id="tab-simulasi" class="tab-content hidden space-y-3.5">
+        <!-- Pilihan Mode Operasi -->
+        <div class="grid grid-cols-3 gap-1.5">
+          <button id="mode-auto-btn" class="p-2 rounded-xl border border-blue-500 bg-blue-600/25 text-white text-[11px] font-semibold text-center transition">🤖 Auto IK</button>
+          <button id="mode-step-btn" class="p-2 rounded-xl border border-white/10 bg-slate-800/60 hover:bg-slate-800 text-slate-300 text-[11px] font-semibold text-center transition">🪜 Step-by-Step</button>
+          <button id="mode-manual-btn" class="p-2 rounded-xl border border-white/10 bg-slate-800/60 hover:bg-slate-800 text-slate-300 text-[11px] font-semibold text-center transition">🕹️ Manual FK</button>
+        </div>
+
+        <!-- Box Kontrol Step-by-Step -->
+        <div id="step-by-step-box" class="hidden p-2.5 rounded-xl bg-indigo-950/60 border border-indigo-400/30 space-y-2">
+          <div class="flex items-center justify-between text-[11px]">
+            <span class="font-bold text-indigo-200">Eksekusi Per Tahap</span>
+            <span id="step-badge" class="mono px-2 py-0.5 rounded bg-indigo-500/30 text-indigo-200 text-[10px]">Tahap 1/5</span>
+          </div>
+          <div class="grid grid-cols-5 gap-1">
+            <button data-step="1" class="step-exec-btn py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-bold">1.Feed</button>
+            <button data-step="2" class="step-exec-btn py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-bold">2.Pick</button>
+            <button data-step="3" class="step-exec-btn py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-bold">3.Grip</button>
+            <button data-step="4" class="step-exec-btn py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-bold">4.Move</button>
+            <button data-step="5" class="step-exec-btn py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-bold">5.Place</button>
+          </div>
+        </div>
+
+        <!-- Telemetri Koordinat Dunia TCP Real-Time -->
+        <div class="p-2.5 rounded-xl bg-slate-950/70 border border-white/10 flex items-center justify-between">
+          <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Koordinat TCP (m)</span>
+          <div id="tcp-coords-readout" class="mono text-[11px] text-emerald-400 font-semibold">
+            X: 0.00 | Y: 0.00 | Z: 0.00
+          </div>
+        </div>
+
+        <!-- Slider Joint Space (Forward Kinematics) -->
+        <div class="space-y-2.5 bg-slate-900/60 p-3 rounded-xl border border-white/10">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-bold text-slate-200">Aktuator Sendi (Joint Space)</span>
+            <button id="btn-home-pose" class="text-[10px] px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-sky-300 font-semibold">Home Pose</button>
+          </div>
+
+          <div class="space-y-2 text-[11px]">
+            <div>
+              <div class="flex justify-between text-slate-300 mb-0.5"><span>J1 Base Waist</span><span id="val-j1" class="mono text-blue-300">0°</span></div>
+              <input id="slider-j1" type="range" min="-150" max="150" value="0" />
+            </div>
+            <div>
+              <div class="flex justify-between text-slate-300 mb-0.5"><span>J2 Shoulder Pitch</span><span id="val-j2" class="mono text-blue-300">-15°</span></div>
+              <input id="slider-j2" type="range" min="-75" max="75" value="-15" />
+            </div>
+            <div>
+              <div class="flex justify-between text-slate-300 mb-0.5"><span>J3 Elbow Pitch</span><span id="val-j3" class="mono text-blue-300">55°</span></div>
+              <input id="slider-j3" type="range" min="-30" max="125" value="55" />
+            </div>
+            <div>
+              <div class="flex justify-between text-slate-300 mb-0.5"><span>J4 Wrist Pitch</span><span id="val-j4" class="mono text-blue-300">50°</span></div>
+              <input id="slider-j4" type="range" min="-90" max="120" value="50" />
+            </div>
+            <div>
+              <div class="flex justify-between text-slate-300 mb-0.5"><span>J5 Wrist Roll</span><span id="val-j5" class="mono text-blue-300">0°</span></div>
+              <input id="slider-j5" type="range" min="-180" max="180" value="0" />
+            </div>
+            <div>
+              <div class="flex justify-between text-slate-300 mb-0.5"><span>Gripper Jaw Opening</span><span id="val-grip" class="mono text-emerald-300">100%</span></div>
+              <input id="slider-grip" type="range" min="0" max="100" value="100" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Aksi Cepat Aktuator -->
+        <div class="grid grid-cols-2 gap-1.5 text-[11px]">
+          <button id="btn-manual-conveyor" class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-200 font-semibold transition">⏯️ Konveyor: Jalan</button>
+          <button id="btn-grip-toggle" class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-200 font-semibold transition">🤏 Gripper: Buka</button>
+          <button id="btn-spawn-item" class="p-2 rounded-xl bg-blue-600/30 hover:bg-blue-600/45 border border-blue-400/30 text-blue-200 font-semibold transition">➕ Tambah Objek</button>
+          <button id="btn-clear-tray" class="p-2 rounded-xl bg-rose-600/25 hover:bg-rose-600/40 border border-rose-400/30 text-rose-200 font-semibold transition">🗑️ Kosongkan Tray</button>
+        </div>
+      </div>
+
+      <!-- TAB 3: TANTANGAN PRAKTIKUM LAB 3D -->
+      <div id="tab-praktikum" class="tab-content hidden space-y-3">
+        <div class="p-3 rounded-xl bg-emerald-950/50 border border-emerald-500/30">
+          <div class="flex items-center justify-between mb-1">
+            <h3 class="text-xs font-bold text-emerald-300">Misi Praktikum Laboratorium</h3>
+            <span id="lab-progress-badge" class="mono text-[11px] font-bold text-emerald-300">0 / 3 Selesai</span>
+          </div>
+          <p class="text-[11px] text-slate-300">Selesaikan seluruh misi berikut untuk menguji penguasaan kinematika dan otomasi sel kerja.</p>
+        </div>
+
+        <div id="lab-tasks-container" class="space-y-2.5 text-[11px]"></div>
+      </div>
+
+      <!-- TAB 4: KUIS EVALUASI INTERAKTIF -->
+      <div id="tab-kuis" class="tab-content hidden space-y-3">
+        <div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-900/80 border border-white/10">
+          <span class="text-xs font-bold text-white">Evaluasi Pemahaman</span>
+          <span id="quiz-score-badge" class="mono text-xs font-bold text-amber-400">Skor: 0 / 5</span>
+        </div>
+        <div id="quiz-container" class="space-y-3"></div>
+      </div>
+
+    </div>
+  </aside>
+
+  <!-- Dock Kontrol Bawah (Play/Pause, Speed, Screenshot PNG, Reset) -->
+  <div class="fixed bottom-3 left-3 z-20 flex flex-wrap items-center gap-2 pointer-events-auto">
+    <button id="btn-play-pause" class="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-lg shadow-emerald-950/40 transition active:scale-95">
+      <svg id="icon-pause" class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
+      <svg id="icon-play" class="w-4 h-4 hidden" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+      <span id="text-play-pause">Jeda</span>
+    </button>
+
+    <div class="glass-panel rounded-xl p-1 flex items-center gap-1">
+      <button data-speed="0.5" class="speed-btn px-2 py-1 rounded-lg text-[11px] font-semibold text-slate-400 hover:text-white transition">0.5x</button>
+      <button data-speed="1" class="speed-btn px-2 py-1 rounded-lg text-[11px] font-semibold bg-blue-600 text-white transition">1x</button>
+      <button data-speed="2" class="speed-btn px-2 py-1 rounded-lg text-[11px] font-semibold text-slate-400 hover:text-white transition">2x</button>
+    </div>
+
+    <button id="btn-screenshot" title="Ambil Screenshot PNG" class="glass-panel hover:bg-slate-800/90 text-white px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition active:scale-95">
+      <span>📸</span><span class="hidden sm:inline">Screenshot PNG</span>
+    </button>
+
+    <button id="btn-reset" title="Reset Sistem" class="glass-panel hover:bg-rose-950/70 text-rose-200 border-rose-400/25 px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition active:scale-95">
+      <span>↺</span><span>Reset</span>
+    </button>
+  </div>
+
+  <!-- Modal Kartu Marker AR HIRO (Siap Scan & Unduh PNG) -->
+  <div id="marker-modal" class="fixed inset-0 z-40 hidden bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
+    <div class="glass-panel rounded-3xl max-w-md w-full p-5 border-white/15 space-y-4 text-center relative">
+      <button id="btn-close-marker-modal" class="absolute top-4 right-4 p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-slate-300">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+        </svg>
+      </button>
+
+      <div>
+        <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-400/30">
+          Kartu Kalibrasi WebAR
+        </span>
+        <h3 class="text-base font-bold text-white mt-1.5">Marker AR HIRO</h3>
+        <p class="text-xs text-slate-300 mt-1">
+          Arahkan kamera ke pola kotak hitam berhuruf <strong>H</strong> di bawah ini (dari layar perangkat lain atau kertas cetak) untuk memunculkan stasiun kerja robotik 3D.
+        </p>
+      </div>
+
+      <div class="bg-white p-4 rounded-2xl inline-block shadow-xl mx-auto">
+        <canvas id="marker-preview-canvas" width="240" height="240" class="w-48 h-48 sm:w-56 sm:h-56 block"></canvas>
+      </div>
+
+      <div class="flex flex-col sm:flex-row gap-2 justify-center">
+        <button id="btn-download-marker" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition">
+          <span>⬇️</span><span>Unduh Marker PNG</span>
+        </button>
+        <button id="btn-activate-ar-from-modal" class="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5 shadow-lg shadow-blue-950/50 transition">
+          <span>📷</span><span>Buka Kamera AR Sekarang</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notifikasi -->
+  <div id="toast" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 -translate-y-2 transition-all duration-300">
+    <div class="glass-panel px-4 py-2 rounded-full border-sky-400/40 text-xs font-semibold text-white shadow-xl flex items-center gap-2">
+      <span class="w-2 h-2 rounded-full bg-sky-400"></span>
+      <span id="toast-msg">Notifikasi</span>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. INISIALISASI SCENE, KAMERA, RENDERER & ORBIT CONTROLS
+    // =========================================================================
+    const container = document.getElementById('canvas-container');
+    const arVideo = document.getElementById('ar-video-feed');
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xe9ecf0);
+    scene.fog = new THREE.FogExp2(0xe9ecf0, 0.022);
+
+    const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(2.35, 1.85, 2.55);
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+      preserveDrawingBuffer: true
+    });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    container.appendChild(renderer.domElement);
+
+    const controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.target.set(0.05, 0.48, 0.12);
+    controls.minDistance = 0.8;
+    controls.maxDistance = 7.5;
+    controls.maxPolarAngle = Math.PI * 0.49;
+
+    // =========================================================================
+    // 2. PENCAHAYAAN STUDIO & BAYANGAN TRANSPARAN UNTUK AR
+    // =========================================================================
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x94a3b8, 0.85);
+    hemiLight.position.set(0, 5, 0);
+    scene.add(hemiLight);
+
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.15);
+    dirLight.position.set(2.8, 4.6, 2.5);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.width = 2048;
+    dirLight.shadow.mapSize.height = 2048;
+    dirLight.shadow.camera.near = 0.5;
+    dirLight.shadow.camera.far = 14;
+    const dShadow = 2.6;
+    dirLight.shadow.camera.left = -dShadow;
+    dirLight.shadow.camera.right = dShadow;
+    dirLight.shadow.camera.top = dShadow;
+    dirLight.shadow.camera.bottom = -dShadow;
+    dirLight.shadow.bias = -0.0005;
+    scene.add(dirLight);
+
+    const rimLight = new THREE.DirectionalLight(0xbae6fd, 0.45);
+    rimLight.position.set(-2.5, 2.2, -2.2);
+    scene.add(rimLight);
+
+    // =========================================================================
+    // 3. TEKSTUR PROSEDURAL & MATERIAL PBR
+    // =========================================================================
+    function createBeltTexture() {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 256;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#1e242b';
+      ctx.fillRect(0, 0, 256, 256);
+
+      ctx.fillStyle = '#2c3540';
+      for (let y = 0; y < 256; y += 16) {
+        ctx.fillRect(0, y, 256, 4);
+      }
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.25)';
+      ctx.fillRect(124, 0, 8, 256);
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(1, 5);
+      return tex;
+    }
+
+    function createEpoxyFloorTexture() {
+      const c = document.createElement('canvas');
+      c.width = 512;
+      c.height = 512;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(0, 0, 512, 512);
+      ctx.strokeStyle = 'rgba(51, 65, 85, 0.28)';
+      ctx.lineWidth = 2;
+      for (let i = 0; i <= 512; i += 64) {
+        ctx.beginPath();
+        ctx.moveTo(i, 0);
+        ctx.lineTo(i, 512);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, i);
+        ctx.lineTo(512, i);
+        ctx.stroke();
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(14, 14);
+      return tex;
+    }
+
+    const beltTexture = createBeltTexture();
+    const epoxyTex = createEpoxyFloorTexture();
+
+    const materials = {
+      robotBody: new THREE.MeshStandardMaterial({ color: 0xd8dee6, metalness: 0.62, roughness: 0.28 }),
+      robotAccent: new THREE.MeshStandardMaterial({ color: 0x1d63dc, metalness: 0.45, roughness: 0.3 }),
+      servoDark: new THREE.MeshStandardMaterial({ color: 0x1e2229, metalness: 0.55, roughness: 0.42 }),
+      aluminum: new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.78, roughness: 0.25 }),
+      steelDark: new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.35 }),
+      belt: new THREE.MeshStandardMaterial({ map: beltTexture, roughness: 0.72, metalness: 0.1 }),
+      trayMetal: new THREE.MeshStandardMaterial({ color: 0x8e99a8, metalness: 0.65, roughness: 0.32 }),
+      sensorLed: new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x0284c7, emissiveIntensity: 0.85 })
+    };
+
+    // =========================================================================
+    // 4. LANTAI STUDIO & ANCHOR WEBAR (MARKER HIRO)
+    // =========================================================================
+    const floorMat = new THREE.MeshStandardMaterial({ color: 0xe6e9ef, roughness: 0.42, metalness: 0.05 });
+    const studioFloor = new THREE.Mesh(new THREE.PlaneGeometry(28, 28), floorMat);
+    studioFloor.rotation.x = -Math.PI / 2;
+    studioFloor.receiveShadow = true;
+    scene.add(studioFloor);
+
+    // Garis hazard lantai pabrik (aktif saat tema Pabrik Epoksi dipilih)
+    const hazardGroup = new THREE.Group();
+    hazardGroup.visible = false;
+    const hazardMat = new THREE.MeshBasicMaterial({ color: 0xeab308 });
+    [
+      { x: 0, z: -0.95, w: 2.3, d: 0.05 },
+      { x: 0, z: 1.05, w: 2.3, d: 0.05 },
+      { x: -1.15, z: 0.05, w: 0.05, d: 2.05 },
+      { x: 1.15, z: 0.05, w: 0.05, d: 2.05 }
+    ].forEach(b => {
+      const strip = new THREE.Mesh(new THREE.PlaneGeometry(b.w, b.d), hazardMat);
+      strip.rotation.x = -Math.PI / 2;
+      strip.position.set(b.x, 0.002, b.z);
+      hazardGroup.add(strip);
+    });
+    scene.add(hazardGroup);
+
+    // Anchor Utama WebAR (menampung stasiun kerja & bayangan transparan saat AR aktif)
+    const arMarkerAnchor = new THREE.Group();
+    scene.add(arMarkerAnchor);
+
+    const arShadowCatcher = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.4, 3.4),
+      new THREE.ShadowMaterial({ opacity: 0.34 })
+    );
+    arShadowCatcher.rotation.x = -Math.PI / 2;
+    arShadowCatcher.receiveShadow = true;
+    arShadowCatcher.visible = false;
+    arMarkerAnchor.add(arShadowCatcher);
+
+    // Bingkai indikator batas virtual AR
+    const arBoundaryGeo = new THREE.RingGeometry(1.15, 1.18, 4);
+    const arMarkerBoundary = new THREE.Mesh(
+      arBoundaryGeo,
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.45 })
+    );
+    arMarkerBoundary.rotation.x = -Math.PI / 2;
+    arMarkerBoundary.rotation.z = Math.PI / 4;
+    arMarkerBoundary.position.y = 0.004;
+    arMarkerBoundary.visible = false;
+    arMarkerAnchor.add(arMarkerBoundary);
+
+    // Grup Utama Stasiun Kerja Robotik
+    const workstationGroup = new THREE.Group();
+    arMarkerAnchor.add(workstationGroup);
+
+    // Helper Pembuat Profil Aluminium Ekstrusi & Kaki Karet
+    function addExtrusionLeg(parent, x, yTop, z) {
+      const legH = yTop - 0.025;
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.042, legH, 0.042), materials.aluminum);
+      post.position.set(x, 0.025 + legH / 2, z);
+      post.castShadow = true;
+      post.receiveShadow = true;
+      parent.add(post);
+
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.025, 0.075), materials.servoDark);
+      foot.position.set(x, 0.0125, z);
+      foot.castShadow = true;
+      foot.receiveShadow = true;
+      parent.add(foot);
+    }
+
+    // =========================================================================
+    // 5. KONSTRUKSI LENGAN ROBOT ARTIKULASI 6-AXIS (J1 - J5 + GRIPPER)
+    // =========================================================================
+    const robotRoot = new THREE.Group();
+    robotRoot.position.set(-0.22, 0, -0.34);
+    workstationGroup.add(robotRoot);
+
+    // Pedestal Dudukan Robot Berbaut
+    const pedestalH = 0.28;
+    const pedestal = new THREE.Mesh(new THREE.BoxGeometry(0.36, pedestalH, 0.36), materials.servoDark);
+    pedestal.position.y = pedestalH / 2;
+    pedestal.castShadow = true;
+    pedestal.receiveShadow = true;
+    robotRoot.add(pedestal);
+
+    const basePlate = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.028, 0.42), materials.steelDark);
+    basePlate.position.y = 0.014;
+    basePlate.castShadow = true;
+    robotRoot.add(basePlate);
+
+    [[-0.15, -0.15], [0.15, -0.15], [-0.15, 0.15], [0.15, 0.15]].forEach(([bx, bz]) => {
+      const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.02, 6), materials.aluminum);
+      bolt.position.set(bx, pedestalH + 0.01, bz);
+      robotRoot.add(bolt);
+    });
+
+    // J1: Base Waist Rotation
+    const j1Group = new THREE.Group();
+    j1Group.position.y = pedestalH;
+    robotRoot.add(j1Group);
+
+    const waistRing = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.155, 0.04, 32), materials.robotAccent);
+    waistRing.position.y = 0.02;
+    waistRing.castShadow = true;
+    j1Group.add(waistRing);
+
+    const turretBody = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.14, 0.17, 32), materials.robotBody);
+    turretBody.position.y = 0.125;
+    turretBody.castShadow = true;
+    j1Group.add(turretBody);
+
+    // J2: Shoulder Pitch
+    const j2Group = new THREE.Group();
+    j2Group.position.set(0, 0.22, 0);
+    j1Group.add(j2Group);
+
+    const shoulderHub = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.24, 28), materials.robotBody);
+    shoulderHub.rotation.x = Math.PI / 2;
+    shoulderHub.castShadow = true;
+    j2Group.add(shoulderHub);
+
+    const shoulderMotor = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.07), materials.servoDark);
+    shoulderMotor.position.set(0, 0, 0.145);
+    shoulderMotor.castShadow = true;
+    j2Group.add(shoulderMotor);
+
+    const shoulderAccent = new THREE.Mesh(new THREE.CylinderGeometry(0.098, 0.098, 0.025, 28), materials.robotAccent);
+    shoulderAccent.rotation.x = Math.PI / 2;
+    shoulderAccent.position.z = 0.095;
+    j2Group.add(shoulderAccent);
+
+    // Upper Arm Link (Panjang L1 = 0.44m)
+    const L1 = 0.44;
+    const upperArm = new THREE.Mesh(new THREE.BoxGeometry(0.115, L1, 0.12), materials.robotBody);
+    upperArm.position.set(0, L1 / 2, 0);
+    upperArm.castShadow = true;
+    j2Group.add(upperArm);
+
+    // J3: Elbow Pitch
+    const j3Group = new THREE.Group();
+    j3Group.position.set(0, L1, 0);
+    j2Group.add(j3Group);
+
+    const elbowHub = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.21, 28), materials.robotBody);
+    elbowHub.rotation.x = Math.PI / 2;
+    elbowHub.castShadow = true;
+    j3Group.add(elbowHub);
+
+    const elbowMotor = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.06), materials.servoDark);
+    elbowMotor.position.set(0, 0, 0.125);
+    elbowMotor.castShadow = true;
+    j3Group.add(elbowMotor);
+
+    // Forearm Link (Panjang L2 = 0.42m)
+    const L2 = 0.42;
+    const forearm = new THREE.Mesh(new THREE.BoxGeometry(0.092, L2, 0.095), materials.robotBody);
+    forearm.position.set(0, L2 / 2, 0);
+    forearm.castShadow = true;
+    j3Group.add(forearm);
+
+    const forearmBand = new THREE.Mesh(new THREE.BoxGeometry(0.098, 0.032, 0.102), materials.robotAccent);
+    forearmBand.position.set(0, L2 * 0.65, 0);
+    j3Group.add(forearmBand);
+
+    // J4: Wrist Pitch
+    const j4Group = new THREE.Group();
+    j4Group.position.set(0, L2, 0);
+    j3Group.add(j4Group);
+
+    const wristHub = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.16, 24), materials.servoDark);
+    wristHub.rotation.x = Math.PI / 2;
+    wristHub.castShadow = true;
+    j4Group.add(wristHub);
+
+    // J5: Wrist Roll & Parallel Two-Finger Gripper
+    const j5Group = new THREE.Group();
+    j5Group.position.set(0, 0.085, 0);
+    j4Group.add(j5Group);
+
+    const toolFlange = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.062, 0.035, 24), materials.aluminum);
+    toolFlange.position.y = 0.0175;
+    toolFlange.castShadow = true;
+    j5Group.add(toolFlange);
+
+    const gripperBody = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.055, 0.065), materials.servoDark);
+    gripperBody.position.y = 0.062;
+    gripperBody.castShadow = true;
+    j5Group.add(gripperBody);
+
+    // Jari Penjepit Kiri & Kanan
+    const leftFinger = new THREE.Group();
+    leftFinger.position.set(-0.048, 0.09, 0);
+    j5Group.add(leftFinger);
+    const lfMesh = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.11, 0.036), materials.steelDark);
+    lfMesh.position.y = 0.055;
+    lfMesh.castShadow = true;
+    leftFinger.add(lfMesh);
+    const lfPad = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.045, 0.034), materials.robotAccent);
+    lfPad.position.set(0.01, 0.085, 0);
+    leftFinger.add(lfPad);
+
+    const rightFinger = new THREE.Group();
+    rightFinger.position.set(0.048, 0.09, 0);
+    j5Group.add(rightFinger);
+    const rfMesh = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.11, 0.036), materials.steelDark);
+    rfMesh.position.y = 0.055;
+    rfMesh.castShadow = true;
+    rightFinger.add(rfMesh);
+    const rfPad = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.045, 0.034), materials.robotAccent);
+    rfPad.position.set(-0.01, 0.085, 0);
+    rightFinger.add(rfPad);
+
+    // Titik TCP (Tool Center Point) di tengah ujung jari gripper
+    const tcpMarker = new THREE.Group();
+    tcpMarker.position.set(0, 0.165, 0);
+    j5Group.add(tcpMarker);
+
+    const tcpAxesHelper = new THREE.AxesHelper(0.14);
+    tcpAxesHelper.visible = false;
+    tcpMarker.add(tcpAxesHelper);
+
+    // =========================================================================
+    // 6. CONVEYOR BELT, SENSOR OPTIK, MEJA TRAY & CONTROLLER BOX
+    // =========================================================================
+    const conveyorGroup = new THREE.Group();
+    conveyorGroup.position.set(-0.18, 0, 0.18);
+    workstationGroup.add(conveyorGroup);
+
+    const convTopY = 0.24;
+    const convLength = 0.96;
+    const convWidth = 0.24;
+
+    // Rangka Samping Aluminium Conveyor
+    [-convWidth / 2 - 0.014, convWidth / 2 + 0.014].forEach(zOff => {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(convLength, 0.045, 0.024), materials.aluminum);
+      rail.position.set(0, convTopY - 0.022, zOff);
+      rail.castShadow = true;
+      rail.receiveShadow = true;
+      conveyorGroup.add(rail);
+    });
+
+    // Sabuk Conveyor Bertekstur
+    const beltMesh = new THREE.Mesh(new THREE.BoxGeometry(convLength - 0.02, 0.018, convWidth), materials.belt);
+    beltMesh.position.set(0, convTopY - 0.009, 0);
+    beltMesh.receiveShadow = true;
+    conveyorGroup.add(beltMesh);
+
+    // Roller Ujung Kiri & Kanan
+    [-convLength / 2 + 0.01, convLength / 2 - 0.01].forEach(xOff => {
+      const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, convWidth + 0.01, 20), materials.steelDark);
+      roller.rotation.x = Math.PI / 2;
+      roller.position.set(xOff, convTopY - 0.022, 0);
+      conveyorGroup.add(roller);
+    });
+
+    // Kaki Penyangga Conveyor
+    [-0.4, 0, 0.4].forEach(lx => {
+      addExtrusionLeg(conveyorGroup, lx, convTopY - 0.04, -convWidth / 2 - 0.014);
+      addExtrusionLeg(conveyorGroup, lx, convTopY - 0.04, convWidth / 2 + 0.014);
+    });
+
+    // Sensor Optik Fotolistrik di Ujung Pick Conveyor
+    const sensorGroup = new THREE.Group();
+    sensorGroup.position.set(0.24, convTopY, -convWidth / 2 - 0.02);
+    conveyorGroup.add(sensorGroup);
+
+    const sensorPost = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.14, 12), materials.steelDark);
+    sensorPost.position.y = 0.07;
+    sensorGroup.add(sensorPost);
+
+    const sensorHead = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.045, 0.034), materials.servoDark);
+    sensorHead.position.y = 0.125;
+    sensorHead.castShadow = true;
+    sensorGroup.add(sensorHead);
+
+    const sensorLedLens = new THREE.Mesh(new THREE.SphereGeometry(0.008, 12, 12), materials.sensorLed);
+    sensorLedLens.position.set(0, 0.132, 0.018);
+    sensorGroup.add(sensorLedLens);
+
+    // Sinar Laser Optik Sensor
+    const sensorBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0018, 0.0018, convWidth + 0.03, 8),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.55 })
+    );
+    sensorBeam.rotation.x = Math.PI / 2;
+    sensorBeam.position.set(0, 0.055, (convWidth + 0.03) / 2);
+    sensorGroup.add(sensorBeam);
+
+    // Meja Tray Penampung (Kanan Conveyor)
+    const trayGroup = new THREE.Group();
+    trayGroup.position.set(0.56, 0, 0.18);
+    workstationGroup.add(trayGroup);
+
+    const trayFloorY = 0.25;
+    const traySize = 0.44;
+    const trayBase = new THREE.Mesh(new THREE.BoxGeometry(traySize, 0.018, traySize), materials.trayMetal);
+    trayBase.position.y = trayFloorY - 0.009;
+    trayBase.castShadow = true;
+    trayBase.receiveShadow = true;
+    trayGroup.add(trayBase);
+
+    // Dinding Pembatas Tray
+    const wallH = 0.068;
+    [
+      { x: 0, z: -traySize / 2, w: traySize, d: 0.014 },
+      { x: 0, z: traySize / 2, w: traySize, d: 0.014 },
+      { x: -traySize / 2, z: 0, w: 0.014, d: traySize },
+      { x: traySize / 2, z: 0, w: 0.014, d: traySize }
+    ].forEach(w => {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(w.w, wallH, w.d), materials.trayMetal);
+      wall.position.set(w.x, trayFloorY + wallH / 2 - 0.01, w.z);
+      wall.castShadow = true;
+      wall.receiveShadow = true;
+      trayGroup.add(wall);
+    });
+
+    [[-0.18, -0.18], [0.18, -0.18], [-0.18, 0.18], [0.18, 0.18]].forEach(([tx, tz]) => {
+      addExtrusionLeg(trayGroup, tx, trayFloorY - 0.018, tz);
+    });
+
+    // Controller Box PLC (Kiri Belakang)
+    const ctrlGroup = new THREE.Group();
+    ctrlGroup.position.set(-0.78, 0, -0.16);
+    workstationGroup.add(ctrlGroup);
+
+    const ctrlSubFrame = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.05, 0.28), materials.servoDark);
+    ctrlSubFrame.position.y = 0.025;
+    ctrlSubFrame.castShadow = true;
+    ctrlGroup.add(ctrlSubFrame);
+
+    const ctrlBox = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.26, 0.30), materials.aluminum);
+    ctrlBox.position.y = 0.18;
+    ctrlBox.castShadow = true;
+    ctrlBox.receiveShadow = true;
+    ctrlGroup.add(ctrlBox);
+
+    const ctrlButton = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.024, 0.018, 20), materials.robotAccent);
+    ctrlButton.position.set(0.06, 0.318, 0.04);
+    ctrlGroup.add(ctrlButton);
+
+    // =========================================================================
+    // 7. DEKORASI PABRIK REALISTIS (STACK LIGHT, RAK LOGISTIK, KABEL, PAGAR)
+    // =========================================================================
+    // Stack Light Status Andon
+    const stackLightGroup = new THREE.Group();
+    stackLightGroup.position.set(-0.62, 0.31, -0.25);
+    workstationGroup.add(stackLightGroup);
+
+    const slPole = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.24, 12), materials.aluminum);
+    slPole.position.y = 0.12;
+    stackLightGroup.add(slPole);
+
+    const slGreenMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x16a34a, emissiveIntensity: 0.9 });
+    const slAmberMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.1 });
+    const slRedMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xdc2626, emissiveIntensity: 0.1 });
+
+    const slRed = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.04, 16), slRedMat);
+    slRed.position.y = 0.32;
+    stackLightGroup.add(slRed);
+
+    const slAmber = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.04, 16), slAmberMat);
+    slAmber.position.y = 0.28;
+    stackLightGroup.add(slAmber);
+
+    const slGreen = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.04, 16), slGreenMat);
+    slGreen.position.y = 0.24;
+    stackLightGroup.add(slGreen);
+
+    function updateStackLight(state) {
+      slGreenMat.emissiveIntensity = state === 'run' ? 1.1 : 0.08;
+      slAmberMat.emissiveIntensity = (state === 'pause' || state === 'manual') ? 1.1 : 0.08;
+      slRedMat.emissiveIntensity = state === 'error' ? 1.1 : 0.08;
+    }
+
+    // Rak Logistik & Pallet Samping
+    const furnitureGroup = new THREE.Group();
+    furnitureGroup.position.set(1.06, 0, -0.26);
+    workstationGroup.add(furnitureGroup);
+
+    [0.04, 0.38, 0.72].forEach(sy => {
+      const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.016, 0.56), materials.steelDark);
+      shelf.position.y = sy;
+      shelf.castShadow = true;
+      shelf.receiveShadow = true;
+      furnitureGroup.add(shelf);
+    });
+    [[-0.14, -0.26], [0.14, -0.26], [-0.14, 0.26], [0.14, 0.26]].forEach(([rx, rz]) => {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.76, 0.022), materials.aluminum);
+      post.position.set(rx, 0.38, rz);
+      furnitureGroup.add(post);
+    });
+
+    // Kabel Daya & Selang Pneumatik Melengkung
+    const cablesGroup = new THREE.Group();
+    workstationGroup.add(cablesGroup);
+
+    [
+      [new THREE.Vector3(-0.62, 0.14, -0.18), new THREE.Vector3(-0.48, 0.04, -0.28), new THREE.Vector3(-0.36, 0.14, -0.32)],
+      [new THREE.Vector3(-0.62, 0.10, -0.10), new THREE.Vector3(-0.55, 0.03, 0.06), new THREE.Vector3(-0.48, 0.16, 0.16)]
+    ].forEach(pts => {
+      const curve = new THREE.CatmullRomCurve3(pts);
+      const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 20, 0.011, 8, false), materials.servoDark);
+      tube.castShadow = true;
+      cablesGroup.add(tube);
+    });
+
+    // Pagar Pengaman Safety Cell (Opsional Toggle)
+    const fenceGroup = new THREE.Group();
+    fenceGroup.visible = false;
+    workstationGroup.add(fenceGroup);
+
+    const fenceFrameMat = new THREE.MeshStandardMaterial({ color: 0xeab308, metalness: 0.4, roughness: 0.4 });
+    const glassPanelMat = new THREE.MeshPhysicalMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.22, roughness: 0.1 });
+    [
+      { x: -0.08, z: -0.78, rotY: 0, w: 1.95 },
+      { x: -1.05, z: -0.12, rotY: Math.PI / 2, w: 1.32 },
+      { x: 0.90, z: -0.12, rotY: Math.PI / 2, w: 1.32 }
+    ].forEach(fp => {
+      const panel = new THREE.Group();
+      panel.position.set(fp.x, 0, fp.z);
+      panel.rotation.y = fp.rotY;
+      const topBar = new THREE.Mesh(new THREE.BoxGeometry(fp.w, 0.03, 0.03), fenceFrameMat);
+      topBar.position.y = 0.88;
+      panel.add(topBar);
+      const pane = new THREE.Mesh(new THREE.BoxGeometry(fp.w - 0.04, 0.82, 0.008), glassPanelMat);
+      pane.position.y = 0.45;
+      panel.add(pane);
+      fenceGroup.add(panel);
+    });
+
+    // =========================================================================
+    // 8. VISUALISASI KINEMATIKA (WORK ENVELOPE & TCP TRAIL)
+    // =========================================================================
+    const workEnvelopeMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.88, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.62),
+      new THREE.MeshBasicMaterial({ color: 0x3b82f6, wireframe: true, transparent: true, opacity: 0.16 })
+    );
+    workEnvelopeMesh.position.set(-0.22, 0.50, -0.34);
+    workEnvelopeMesh.visible = false;
+    workstationGroup.add(workEnvelopeMesh);
+
+    let trailPointsList = [];
+    const trailGeo = new THREE.BufferGeometry();
+    const trailLine = new THREE.Line(
+      trailGeo,
+      new THREE.LineBasicMaterial({ color: 0x06b6d4, linewidth: 2 })
+    );
+    trailLine.visible = false;
+    workstationGroup.add(trailLine);
+
+    // =========================================================================
+    // 9. MANAJEMEN BENDA KERJA (WORKPIECES) & TRAY GRID 3x3
+    // =========================================================================
+    let workpieceType = 'blue-cube';
+    let activeWorkpieces = [];
+    let placedWorkpieces = [];
+    let heldWorkpiece = null;
+    const multiColors = [0x2563eb, 0xf97316, 0x10b981, 0x8b5cf6];
+    let colorCycleIdx = 0;
+
+    function createWorkpieceMesh() {
+      let mesh;
+      if (workpieceType === 'orange-crate') {
+        mesh = new THREE.Mesh(
+          new THREE.BoxGeometry(0.088, 0.068, 0.088),
+          new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.35, metalness: 0.15 })
+        );
+      } else if (workpieceType === 'metal-cylinder') {
+        mesh = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.042, 0.042, 0.082, 24),
+          new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.22, metalness: 0.85 })
+        );
+      } else {
+        const hex = workpieceType === 'multi-color'
+          ? multiColors[colorCycleIdx++ % multiColors.length]
+          : 0x2563eb;
+        mesh = new THREE.Mesh(
+          new THREE.BoxGeometry(0.084, 0.084, 0.084),
+          new THREE.MeshStandardMaterial({ color: hex, roughness: 0.32, metalness: 0.18 })
+        );
+      }
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      return mesh;
+    }
+
+    function spawnWorkpieceOnConveyor() {
+      const startX = -0.58;
+      const blocked = activeWorkpieces.some(wp => Math.abs(wp.position.x - startX) < 0.16);
+      if (blocked) return false;
+
+      const wp = createWorkpieceMesh();
+      wp.position.set(startX, convTopY + 0.042, 0.18);
+      workstationGroup.add(wp);
+      activeWorkpieces.push(wp);
+      return true;
+    }
+
+    function getNextTraySlotPosition(index) {
+      const slot = index % 9;
+      const row = Math.floor(slot / 3) - 1;
+      const col = (slot % 3) - 1;
+      return new THREE.Vector3(0.56 + col * 0.125, trayFloorY + 0.042, 0.18 + row * 0.125);
+    }
+
+    function clearTray() {
+      while (placedWorkpieces.length > 0) {
+        workstationGroup.remove(placedWorkpieces.pop());
+      }
+    }
+
+    // Inisialisasi 1 kubus biru sudah ada di dalam tray & 1 di atas conveyor seperti referensi
+    const initialTrayCube = createWorkpieceMesh();
+    initialTrayCube.position.copy(getNextTraySlotPosition(0));
+    workstationGroup.add(initialTrayCube);
+    placedWorkpieces.push(initialTrayCube);
+    spawnWorkpieceOnConveyor();
+
+    // =========================================================================
+    // 10. HOTSPOT LABEL KOMPONEN 3D & INSPEKTOR EDUKATIF
+    // =========================================================================
+    let labelsVisible = true;
+    const labelsLayer = document.getElementById('labels-layer');
+    const inspectedSet = new Set();
+
+    const componentHotspots = [
+      {
+        id: 'waist',
+        title: 'Base & Waist (J1)',
+        category: 'Sumbu Rotasi Utama',
+        anchorObj: turretBody,
+        offset: new THREE.Vector3(0, 0.12, 0),
+        desc: 'Poros rotasi vertikal utama yang memutar seluruh struktur lengan robot hingga ±150° antara area conveyor dan tray penampung.',
+        specs: 'Aktuator: Servo AC + Harmonic Drive\nRentang Gerak: -150° s/d +150°'
+      },
+      {
+        id: 'shoulder',
+        title: 'Shoulder & Elbow (J2–J3)',
+        category: 'Lengan Artikulasi Utama',
+        anchorObj: elbowHub,
+        offset: new THREE.Vector3(0, 0.1, 0),
+        desc: 'Kombinasi sendi bahu dan siku menentukan jangkauan horizontal dan ketinggian vertikal ujung gripper terhadap meja kerja.',
+        specs: 'Panjang Lengan: L1 = 440mm, L2 = 420mm\nPayload Maksimal: 5.0 kg'
+      },
+      {
+        id: 'gripper',
+        title: 'Parallel 2-Finger Gripper',
+        category: 'End-Effector / TCP',
+        anchorObj: gripperBody,
+        offset: new THREE.Vector3(0, 0.12, 0),
+        desc: 'Penjepit mekanis paralel dengan bantalan poliuretan presisi untuk mencengkeram benda kerja kubus maupun silinder tanpa slip.',
+        specs: 'Tipe: Pneumatic / Electric Parallel\nStroke Bukaan: 0 – 95 mm'
+      },
+      {
+        id: 'sensor',
+        title: 'Sensor Optik Fotolistrik',
+        category: 'Input Deteksi PLC',
+        anchorObj: sensorHead,
+        offset: new THREE.Vector3(0, 0.08, 0),
+        desc: 'Mendeteksi kehadiran objek di zona pick conveyor melalui pemutusan sinar optik dan mengirim sinyal digital ke PLC.',
+        specs: 'Tipe: Through-Beam Optical\nTegangan Kerja: 24V DC NPN/PNP'
+      },
+      {
+        id: 'conveyor',
+        title: 'Belt Conveyor System',
+        category: 'Sistem Transportasi',
+        anchorObj: beltMesh,
+        offset: new THREE.Vector3(-0.22, 0.08, 0),
+        desc: 'Konveyor profil aluminium ekstrusi dengan sabuk anti-selip yang membawa benda kerja menuju titik pengambilan robot.',
+        specs: 'Rangka: Aluminium Extrusion 40x40\nKecepatan Sabuk: 0.25 m/s'
+      },
+      {
+        id: 'controller',
+        title: 'PLC & Servo Controller',
+        category: 'Unit Kendali Utama',
+        anchorObj: ctrlBox,
+        offset: new THREE.Vector3(0, 0.18, 0),
+        desc: 'Mengatur logika sekuensial Pick & Place, interpolasi lintasan Inverse Kinematics, serta komunikasi I/O sensor.',
+        specs: 'Protokol: EtherCAT / Modbus TCP\nSiklus Scan: 1.0 ms'
+      }
+    ];
+
+    componentHotspots.forEach(item => {
+      const btn = document.createElement('button');
+      btn.className = 'hotspot-pin';
+      btn.innerHTML = `<span class="hotspot-dot"></span><span>${item.title}</span>`;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openInspector(item);
+      });
+      labelsLayer.appendChild(btn);
+      item.domEl = btn;
+    });
+
+    function openInspector(item) {
+      inspectedSet.add(item.id);
+      document.getElementById('insp-category').textContent = item.category;
+      document.getElementById('insp-title').textContent = item.title;
+      document.getElementById('insp-desc').textContent = item.desc;
+      document.getElementById('insp-specs').innerText = item.specs;
+      document.getElementById('inspector-card').classList.remove('hidden');
+
+      componentHotspots.forEach(h => h.domEl.classList.toggle('active', h.id === item.id));
+      evaluateLabProgress();
+    }
+
+    document.getElementById('close-inspector-btn').addEventListener('click', () => {
+      document.getElementById('inspector-card').classList.add('hidden');
+      componentHotspots.forEach(h => h.domEl.classList.remove('active'));
+    });
+
+    function updateHotspotLabels2D() {
+      if (!labelsVisible || (arState.isARMode && !arMarkerAnchor.visible)) {
+        labelsLayer.style.display = 'none';
+        return;
+      }
+      labelsLayer.style.display = 'block';
+      const tempVec = new THREE.Vector3();
+
+      componentHotspots.forEach(item => {
+        item.anchorObj.getWorldPosition(tempVec);
+        tempVec.add(item.offset);
+        tempVec.project(camera);
+
+        if (tempVec.z > 1) {
+          item.domEl.style.display = 'none';
+        } else {
+          const sx = (tempVec.x * 0.5 + 0.5) * window.innerWidth;
+          const sy = (-(tempVec.y * 0.5) + 0.5) * window.innerHeight;
+          item.domEl.style.display = 'inline-flex';
+          item.domEl.style.left = `${sx}px`;
+          item.domEl.style.top = `${sy}px`;
+        }
+      });
+    }
+
+    // =========================================================================
+    // 11. STATE SIMULASI, INVERSE KINEMATICS & MESIN STATUS PLC
+    // =========================================================================
+    const HOME_POSE = {
+      j1: 0,
+      j2: THREE.MathUtils.degToRad(-15),
+      j3: THREE.MathUtils.degToRad(55),
+      j4: THREE.MathUtils.degToRad(50),
+      j5: 0,
+      grip: 1.0
+    };
+
+    const joints = { ...HOME_POSE };
+    const targetJoints = { ...HOME_POSE };
+
+    const appState = {
+      isPlaying: true,
+      speed: 1.0,
+      mode: 'auto',
+      autoPhase: 'FEED_CONVEYOR',
+      phaseTimer: 0,
+      cycleCount: 0,
+      conveyorRunning: true,
+      currentStepTarget: 0
+    };
+
+    // Solver Inverse Kinematics Analitik Planar 2-Link + Rotasi Base J1
+    function solveIKToTarget(worldTargetInWorkstation) {
+      const dx = worldTargetInWorkstation.x - robotRoot.position.x;
+      const dz = worldTargetInWorkstation.z - robotRoot.position.z;
+      const j1 = Math.atan2(dx, dz);
+
+      const r = Math.hypot(dx, dz);
+      const wristOffsetY = 0.24;
+      const shoulderY = pedestalH + 0.22;
+      const targetWristY = worldTargetInWorkstation.y + wristOffsetY - shoulderY;
+
+      const dist = THREE.MathUtils.clamp(Math.hypot(r, targetWristY), 0.18, L1 + L2 - 0.02);
+      const cosElbow = THREE.MathUtils.clamp((dist * dist - L1 * L1 - L2 * L2) / (2 * L1 * L2), -1, 1);
+      const j3 = Math.acos(cosElbow);
+
+      const alpha = Math.atan2(r, targetWristY);
+      const beta = Math.atan2(L2 * Math.sin(j3), L1 + L2 * Math.cos(j3));
+      const j2 = alpha - beta;
+
+      // Jaga ujung gripper selalu tegak lurus ke bawah (PI rad total pitch)
+      const j4 = Math.PI - (j2 + j3);
+      return { j1, j2, j3, j4 };
+    }
+
+    function applyJointsToModel() {
+      j1Group.rotation.y = joints.j1;
+      j2Group.rotation.x = joints.j2;
+      j3Group.rotation.x = joints.j3;
+      j4Group.rotation.x = joints.j4;
+      j5Group.rotation.y = joints.j5;
+
+      const jawOffset = 0.026 + joints.grip * 0.026;
+      leftFinger.position.x = -jawOffset;
+      rightFinger.position.x = jawOffset;
+    }
+
+    function updateStatusUI(text) {
+      document.getElementById('status-text').textContent = text;
+    }
+
+    function highlightPLCPhase(phaseName) {
+      document.querySelectorAll('.plc-step').forEach(el => {
+        const active = el.dataset.phase === phaseName;
+        el.className = active
+          ? 'plc-step p-2 rounded-lg border border-cyan-400 bg-cyan-500/25 text-white font-bold shadow-sm transition'
+          : 'plc-step p-2 rounded-lg border border-white/10 bg-slate-900/60 text-slate-300 transition';
+      });
+    }
+
+    function jointsReachedTarget(tol = 0.035) {
+      return (
+        Math.abs(joints.j1 - targetJoints.j1) < tol &&
+        Math.abs(joints.j2 - targetJoints.j2) < tol &&
+        Math.abs(joints.j3 - targetJoints.j3) < tol &&
+        Math.abs(joints.j4 - targetJoints.j4) < tol
+      );
+    }
+
+    const PICK_ZONE_X = 0.06;
+    const PICK_ZONE_Z = 0.18;
+
+    function stepSimulation(dt) {
+      if (!appState.isPlaying) return;
+      const effDt = dt * appState.speed;
+
+      // 1. Jalankan sabuk conveyor
+      const frontWp = activeWorkpieces[0];
+      const objectAtSensor = frontWp && frontWp.position.x >= PICK_ZONE_X - 0.01;
+
+      if (appState.conveyorRunning && !(appState.mode !== 'manual' && objectAtSensor)) {
+        beltTexture.offset.y -= effDt * 0.9;
+        activeWorkpieces.forEach(wp => {
+          if (wp.position.x < PICK_ZONE_X) {
+            wp.position.x = Math.min(PICK_ZONE_X, wp.position.x + effDt * 0.24);
+          }
+        });
+      }
+
+      // Indikator LED Sensor Optik menyala hijau/cerah saat objek tepat di zona pick
+      if (objectAtSensor) {
+        materials.sensorLed.color.setHex(0x22c55e);
+        materials.sensorLed.emissive.setHex(0x16a34a);
+        sensorBeam.material.color.setHex(0xef4444);
+      } else {
+        materials.sensorLed.color.setHex(0x0ea5e9);
+        materials.sensorLed.emissive.setHex(0x0284c7);
+        sensorBeam.material.color.setHex(0x38bdf8);
+      }
+
+      // 2. Mesin Status Otomatis & Step-by-Step
+      if (appState.mode === 'auto' || appState.mode === 'step') {
+        highlightPLCPhase(appState.autoPhase);
+
+        if (appState.autoPhase === 'FEED_CONVEYOR') {
+          Object.assign(targetJoints, HOME_POSE);
+          if (!frontWp) spawnWorkpieceOnConveyor();
+          if (objectAtSensor) {
+            updateStatusUI('Sensor Optik aktif — Menuju koordinat Pick');
+            if (appState.mode === 'auto' || appState.currentStepTarget >= 2) {
+              appState.autoPhase = 'APPROACH_PICK';
+            }
+          } else {
+            updateStatusUI('Mengumpan benda kerja di atas conveyor...');
+          }
+        } else if (appState.autoPhase === 'APPROACH_PICK') {
+          const ik = solveIKToTarget(new THREE.Vector3(PICK_ZONE_X, convTopY + 0.16, PICK_ZONE_Z));
+          Object.assign(targetJoints, ik);
+          targetJoints.grip = 1.0;
+          if (jointsReachedTarget()) {
+            appState.autoPhase = 'DESCEND_PICK';
+          }
+        } else if (appState.autoPhase === 'DESCEND_PICK') {
+          const ik = solveIKToTarget(new THREE.Vector3(PICK_ZONE_X, convTopY + 0.042, PICK_ZONE_Z));
+          Object.assign(targetJoints, ik);
+          if (jointsReachedTarget(0.025)) {
+            if (appState.mode === 'auto' || appState.currentStepTarget >= 3) {
+              appState.autoPhase = 'GRIP_OBJECT';
+              appState.phaseTimer = 0;
+            }
+          }
+        } else if (appState.autoPhase === 'GRIP_OBJECT') {
+          targetJoints.grip = 0.12;
+          appState.phaseTimer += effDt;
+          updateStatusUI('Menutup parallel gripper mencengkeram objek...');
+          if (appState.phaseTimer > 0.35) {
+            if (!heldWorkpiece && activeWorkpieces.length > 0) {
+              heldWorkpiece = activeWorkpieces.shift();
+              tcpMarker.add(heldWorkpiece);
+              heldWorkpiece.position.set(0, 0, 0);
+            }
+            if (appState.mode === 'auto' || appState.currentStepTarget >= 4) {
+              appState.autoPhase = 'LIFT_OBJECT';
+            }
+          }
+        } else if (appState.autoPhase === 'LIFT_OBJECT') {
+          const ik = solveIKToTarget(new THREE.Vector3(PICK_ZONE_X, convTopY + 0.22, PICK_ZONE_Z));
+          Object.assign(targetJoints, ik);
+          updateStatusUI('Mengangkat benda kerja dari conveyor...');
+          if (jointsReachedTarget()) {
+            appState.autoPhase = 'MOVE_TO_TRAY';
+          }
+        } else if (appState.autoPhase === 'MOVE_TO_TRAY') {
+          const slotPos = getNextTraySlotPosition(placedWorkpieces.length);
+          const ik = solveIKToTarget(new THREE.Vector3(slotPos.x, slotPos.y + 0.18, slotPos.z));
+          Object.assign(targetJoints, ik);
+          updateStatusUI('Memindahkan objek menuju slot tray penampung...');
+          if (jointsReachedTarget()) {
+            if (appState.mode === 'auto' || appState.currentStepTarget >= 5) {
+              appState.autoPhase = 'DESCEND_PLACE';
+            }
+          }
+        } else if (appState.autoPhase === 'DESCEND_PLACE') {
+          const slotPos = getNextTraySlotPosition(placedWorkpieces.length);
+          const ik = solveIKToTarget(slotPos);
+          Object.assign(targetJoints, ik);
+          if (jointsReachedTarget(0.025)) {
+            targetJoints.grip = 1.0;
+            if (heldWorkpiece) {
+              tcpMarker.remove(heldWorkpiece);
+              workstationGroup.add(heldWorkpiece);
+              heldWorkpiece.position.copy(slotPos);
+              heldWorkpiece.rotation.set(0, 0, 0);
+              placedWorkpieces.push(heldWorkpiece);
+              heldWorkpiece = null;
+            }
+            appState.cycleCount++;
+            document.getElementById('cycle-counter').textContent = String(appState.cycleCount);
+            evaluateLabProgress();
+            appState.autoPhase = 'RETURN_HOME';
+          }
+        } else if (appState.autoPhase === 'RETURN_HOME') {
+          Object.assign(targetJoints, HOME_POSE);
+          updateStatusUI('Siklus selesai — Lengan robot kembali ke Home');
+          if (jointsReachedTarget(0.05)) {
+            if (placedWorkpieces.length >= 9) {
+              clearTray();
+              showToast('Tray penuh (9/9) — Otomatis dikosongkan');
+            }
+            spawnWorkpieceOnConveyor();
+            appState.autoPhase = 'FEED_CONVEYOR';
+          }
+        }
+      }
+
+      // 3. Interpolasi halus menuju targetJoints
+      const lerpAlpha = 1 - Math.exp(-7.5 * effDt);
+      joints.j1 += (targetJoints.j1 - joints.j1) * lerpAlpha;
+      joints.j2 += (targetJoints.j2 - joints.j2) * lerpAlpha;
+      joints.j3 += (targetJoints.j3 - joints.j3) * lerpAlpha;
+      joints.j4 += (targetJoints.j4 - joints.j4) * lerpAlpha;
+      joints.j5 += (targetJoints.j5 - joints.j5) * lerpAlpha;
+      joints.grip += (targetJoints.grip - joints.grip) * Math.min(1, lerpAlpha * 1.6);
+
+      applyJointsToModel();
+      if (appState.mode !== 'manual') syncSlidersFromJoints();
+
+      // 4. Perbarui Pembacaan Koordinat Dunia TCP & Jejak Lintasan
+      const tcpLocal = new THREE.Vector3();
+      tcpMarker.getWorldPosition(tcpLocal);
+      workstationGroup.worldToLocal(tcpLocal);
+      document.getElementById('tcp-coords-readout').textContent =
+        `X: ${tcpLocal.x.toFixed(2)} | Y: ${tcpLocal.y.toFixed(2)} | Z: ${tcpLocal.z.toFixed(2)}`;
+
+      if (trailLine.visible) {
+        trailPointsList.push(tcpLocal.clone());
+        if (trailPointsList.length > 140) trailPointsList.shift();
+        trailGeo.setFromPoints(trailPointsList);
+      }
+
+      evaluateLabProgress();
+    }
+
+    // =========================================================================
+    // 12. MODUL PRAKTIKUM LAB & KUIS EVALUASI INTERAKTIF
+    // =========================================================================
+    const labTasks = [
+      {
+        id: 'task-cycle',
+        title: 'Misi 1: Otomasi Sortir 3 Benda Kerja',
+        desc: 'Jalankan siklus otomatis hingga robot berhasil memindahkan minimal 3 benda kerja ke dalam tray penampung.',
+        check: () => appState.cycleCount >= 3
+      },
+      {
+        id: 'task-inspect',
+        title: 'Misi 2: Inspeksi Anatomi 4 Komponen',
+        desc: 'Klik minimal 4 label komponen 3D (atau ketuk komponen di layar AR) untuk mempelajari spesifikasi teknisnya.',
+        check: () => inspectedSet.size >= 4
+      },
+      {
+        id: 'task-manual',
+        title: 'Misi 3: Kalibrasi Forward Kinematics',
+        desc: 'Masuk ke tab Simulasi → pilih Manual FK lalu geser sendi J1 hingga sudut > 35° untuk menguji jangkauan.',
+        check: () => appState.mode === 'manual' && Math.abs(THREE.MathUtils.radToDeg(joints.j1)) > 35
+      }
+    ];
+
+    const completedTasks = new Set();
+
+    function renderLabTasks() {
+      const containerEl = document.getElementById('lab-tasks-container');
+      containerEl.innerHTML = labTasks.map(t => {
+        const done = completedTasks.has(t.id);
+        return `
+          <div class="p-3 rounded-xl border ${done ? 'border-emerald-400/50 bg-emerald-950/40' : 'border-white/10 bg-slate-900/70'} transition">
+            <div class="flex items-center justify-between gap-2 mb-1">
+              <span class="font-bold ${done ? 'text-emerald-300' : 'text-white'}">${t.title}</span>
+              <span class="text-xs">${done ? '✅' : '⏳'}</span>
+            </div>
+            <p class="text-slate-300 leading-relaxed">${t.desc}</p>
+          </div>
+        `;
+      }).join('');
+      document.getElementById('lab-progress-badge').textContent = `${completedTasks.size} / ${labTasks.length} Selesai`;
+    }
+
+    function evaluateLabProgress() {
+      let changed = false;
+      labTasks.forEach(t => {
+        if (!completedTasks.has(t.id) && t.check()) {
+          completedTasks.add(t.id);
+          changed = true;
+          showToast(`🎉 ${t.title} Selesai!`);
+        }
+      });
+      if (changed) renderLabTasks();
+    }
+    renderLabTasks();
+
+    const quizQuestions = [
+      {
+        q: '1. Metode kinematika apa yang digunakan PLC untuk menghitung sudut sendi J1–J4 agar gripper tepat mencapai koordinat benda di conveyor?',
+        options: ['Forward Kinematics', 'Inverse Kinematics', 'Pulse Width Modulation'],
+        answer: 1,
+        explain: 'Inverse Kinematics (IK) menghitung sudut tiap sendi dari posisi target koordinat TCP (X, Y, Z).'
+      },
+      {
+        q: '2. Apa fungsi utama Sensor Optik Fotolistrik yang terpasang di sisi conveyor?',
+        options: ['Mengukur suhu motor servo', 'Mendeteksi objek melintas agar conveyor berhenti presisi', 'Mengisi daya baterai gripper'],
+        answer: 1,
+        explain: 'Sensor optik mengirim sinyal input digital ke PLC saat berkas cahaya terhalang benda kerja.'
+      },
+      {
+        q: '3. Sendi manakah yang bertanggung jawab memutar seluruh struktur lengan robot secara horizontal antara conveyor dan tray?',
+        options: ['J1 Base Waist', 'J3 Elbow Pitch', 'J5 Wrist Roll'],
+        answer: 0,
+        explain: 'J1 (Base Waist) adalah sumbu rotasi vertikal utama pada dudukan pedestal.'
+      },
+      {
+        q: '4. Apa yang dimaksud dengan Work Envelope pada robot industri?',
+        options: ['Kabel daya menuju controller', 'Volume ruang maksimal yang dapat dijangkau ujung TCP robot', 'Kecepatan putaran sabuk conveyor'],
+        answer: 1,
+        explain: 'Work Envelope menggambarkan batas jangkauan kerja aman 3D lengan robot.'
+      },
+      {
+        q: '5. Pada protokol keselamatan industri, warna lampu Stack Light hijau menandakan kondisi apa?',
+        options: ['Sistem sedang berjalan normal (Run)', 'Terjadi gangguan darurat (Emergency Stop)', 'Koneksi PLC terputus'],
+        answer: 0,
+        explain: 'Lampu indikator hijau menunjukkan sel kerja otomasi beroperasi normal.'
+      }
+    ];
+
+    const userAnswers = {};
+
+    function renderQuiz() {
+      const qContainer = document.getElementById('quiz-container');
+      let score = 0;
+      quizQuestions.forEach((item, idx) => {
+        if (userAnswers[idx] === item.answer) score++;
+      });
+      document.getElementById('quiz-score-badge').textContent = `Skor: ${score} / ${quizQuestions.length}`;
+
+      qContainer.innerHTML = quizQuestions.map((item, qIdx) => {
+        const chosen = userAnswers[qIdx];
+        const hasAnswered = chosen !== undefined;
+        return `
+          <div class="p-3 rounded-xl bg-slate-900/75 border border-white/10 space-y-2 text-[11px]">
+            <p class="font-semibold text-white leading-snug">${item.q}</p>
+            <div class="space-y-1">
+              ${item.options.map((opt, oIdx) => {
+                let cls = 'border-white/10 bg-slate-800/70 text-slate-300 hover:bg-slate-800';
+                if (hasAnswered) {
+                  if (oIdx === item.answer) cls = 'border-emerald-400 bg-emerald-500/25 text-emerald-200 font-semibold';
+                  else if (oIdx === chosen) cls = 'border-rose-400 bg-rose-500/25 text-rose-200';
+                }
+                return `<button data-q="${qIdx}" data-o="${oIdx}" class="quiz-opt-btn w-full text-left p-2 rounded-lg border ${cls} transition">${opt}</button>`;
+              }).join('')}
+            </div>
+            ${hasAnswered ? `<p class="text-[10px] text-sky-300 bg-sky-950/50 p-2 rounded-lg border border-sky-400/20">💡 ${item.explain}</p>` : ''}
+          </div>
+        `;
+      }).join('');
+
+      document.querySelectorAll('.quiz-opt-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const q = parseInt(btn.dataset.q, 10);
+          const o = parseInt(btn.dataset.o, 10);
+          userAnswers[q] = o;
+          renderQuiz();
+        });
+      });
+    }
+    renderQuiz();
+
+    // =========================================================================
+    // 13. PRESET KAMERA STUDIO
+    // =========================================================================
+    function focusCameraPreset(preset) {
+      if (arState.isARMode) return;
+      if (preset === 'iso') {
+        camera.position.set(2.35, 1.85, 2.55);
+        controls.target.set(0.05, 0.48, 0.12);
+      } else if (preset === 'front') {
+        camera.position.set(0.0, 1.25, 2.85);
+        controls.target.set(0.0, 0.48, 0.12);
+      } else if (preset === 'gripper') {
+        camera.position.set(0.75, 0.92, 1.05);
+        controls.target.set(0.05, 0.35, 0.18);
+      } else if (preset === 'top') {
+        camera.position.set(0.0, 3.1, 0.45);
+        controls.target.set(0.0, 0.25, 0.05);
+      }
+      controls.update();
+    }
+
+    // =========================================================================
+    // 14. RENDER KARTU MARKER HIRO UNTUK PEMINDAIAN & UNDUHAN PNG
+    // =========================================================================
+    function drawHiroMarkerCard() {
+      const canvas = document.getElementById('marker-preview-canvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width;
+      const h = canvas.height;
+
+      // Latar putih bersih untuk kontras tepi
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+
+      // Bingkai hitam tebal fiducial marker
+      const pad = 22;
+      const border = 34;
+      ctx.fillStyle = '#090d16';
+      ctx.fillRect(pad, pad, w - pad * 2, h - pad * 2);
+
+      // Kotak putih bagian dalam
+      const innerX = pad + border;
+      const innerY = pad + border;
+      const innerSize = w - (pad + border) * 2;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(innerX, innerY, innerSize, innerSize);
+
+      // Pola karakter "H" asimetris khas HIRO di tengah
+      ctx.fillStyle = '#090d16';
+      const barW = innerSize * 0.22;
+      const margin = innerSize * 0.16;
+      // Tiang kiri H
+      ctx.fillRect(innerX + margin, innerY + margin, barW, innerSize - margin * 2);
+      // Tiang kanan H
+      ctx.fillRect(innerX + innerSize - margin - barW, innerY + margin, barW, innerSize - margin * 2);
+      // Palang tengah H
+      ctx.fillRect(innerX + margin, innerY + innerSize * 0.41, innerSize - margin * 2, innerSize * 0.18);
+    }
+    drawHiroMarkerCard();
+
+    // =========================================================================
+    // 15. SISTEM WEBAR MARKER TRACKING MANDIRI + GESTUR INTERAKTIF
+    // =========================================================================
+    const arState = {
+      isARMode: false,
+      isMarkerVisible: false,
+      mediaStream: null,
+      baseScale: 0.44,
+      userScaleMult: 1.0,
+      userRotDeg: 0,
+      userOffsetX: 0,
+      userOffsetY: 0,
+      userOffsetZ: 0,
+      userTiltOffset: 0,
+      detectedStreak: 0,
+      lostFrames: 0,
+      targetPos: new THREE.Vector3(0, -0.35, -2.4),
+      targetScale: 0.44
+    };
+
+    const visionCanvas = document.createElement('canvas');
+    visionCanvas.width = 200;
+    visionCanvas.height = 150;
+    const visionCtx = visionCanvas.getContext('2d', { willReadFrequently: true });
+
+    function setARDetectedUI(detected, customText) {
+      const badge = document.getElementById('ar-detect-badge');
+      const txt = document.getElementById('ar-detect-text');
+      const scanOverlay = document.getElementById('ar-scan-overlay');
+
+      if (detected) {
+        badge.className = 'flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300';
+        badge.firstElementChild.className = 'w-2 h-2 rounded-full bg-emerald-400';
+        txt.textContent = customText || '✅ Marker AR Terdeteksi';
+        scanOverlay.classList.add('hidden');
+        scanOverlay.classList.remove('flex');
+      } else {
+        badge.className = 'flex items-center gap-1.5 text-[11px] font-semibold text-amber-300';
+        badge.firstElementChild.className = 'w-2 h-2 rounded-full bg-amber-400 animate-ping';
+        txt.textContent = customText || '🔍 Mencari Marker AR...';
+        scanOverlay.classList.remove('hidden');
+        scanOverlay.classList.add('flex');
+      }
+    }
+
+    async function enableARMode() {
+      if (arState.isARMode) return;
+      try {
+        updateStatusUI('Meminta izin kamera perangkat...');
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1280 },
+            height: { ideal: 720 }
+          },
+          audio: false
+        });
+
+        arState.mediaStream = stream;
+        arVideo.srcObject = stream;
+        await arVideo.play();
+
+        arState.isARMode = true;
+        arState.isMarkerVisible = false;
+        arState.detectedStreak = 0;
+        arState.lostFrames = 0;
+
+        // Ubah scene menjadi transparan agar umpan kamera terlihat di belakang model 3D
+        arVideo.style.display = 'block';
+        scene.background = null;
+        scene.fog = null;
+        studioFloor.visible = false;
+        hazardGroup.visible = false;
+        arShadowCatcher.visible = true;
+        arMarkerBoundary.visible = true;
+        arMarkerAnchor.visible = false;
+
+        // Atur kamera 3D tetap di origin menghadap -Z untuk ruang AR
+        controls.enabled = false;
+        camera.position.set(0, 0, 0);
+        camera.rotation.set(0, 0, 0);
+
+        // Perbarui tampilan tombol mode
+        document.getElementById('btn-mode-ar').className = 'px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-600 text-white transition flex items-center gap-1';
+        document.getElementById('btn-mode-studio').className = 'px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-200 hover:bg-white/10 transition flex items-center gap-1';
+        document.getElementById('ar-live-bar').classList.remove('hidden');
+        document.getElementById('ar-live-bar').classList.add('flex');
+        document.getElementById('camera-viz-bar').classList.add('hidden');
+
+        setARDetectedUI(false);
+        updateStatusUI('Kamera AR Aktif — Arahkan ke Marker HIRO');
+        showToast('Kamera WebAR aktif! Arahkan ke Marker HIRO');
+      } catch (err) {
+        console.error('Gagal mengakses kamera AR:', err);
+        showToast('Izin kamera ditolak/tidak tersedia — Gunakan 3D Studio');
+        updateStatusUI('Kamera AR tidak dapat diakses (cek izin HTTPS)');
+      }
+    }
+
+    function disableARMode(silent = false) {
+      if (arState.mediaStream) {
+        arState.mediaStream.getTracks().forEach(t => t.stop());
+        arState.mediaStream = null;
+      }
+      arVideo.srcObject = null;
+      arVideo.style.display = 'none';
+
+      arState.isARMode = false;
+      arState.isMarkerVisible = false;
+      arState.detectedStreak = 0;
+      arState.lostFrames = 0;
+
+      // Kembalikan lingkungan 3D Studio
+      scene.background = new THREE.Color(0xe9ecf0);
+      scene.fog = new THREE.FogExp2(0xe9ecf0, 0.022);
+      studioFloor.visible = true;
+      arShadowCatcher.visible = false;
+      arMarkerBoundary.visible = false;
+      arMarkerAnchor.visible = true;
+      arMarkerAnchor.position.set(0, 0, 0);
+      arMarkerAnchor.rotation.set(0, 0, 0);
+      applyARTransform();
+
+      controls.enabled = true;
+      focusCameraPreset('iso');
+
+      document.getElementById('btn-mode-studio').className = 'px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-blue-600 text-white transition flex items-center gap-1';
+      document.getElementById('btn-mode-ar').className = 'px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-200 hover:bg-white/10 transition flex items-center gap-1';
+      document.getElementById('ar-live-bar').classList.add('hidden');
+      document.getElementById('ar-live-bar').classList.remove('flex');
+      document.getElementById('ar-scan-overlay').classList.add('hidden');
+      document.getElementById('ar-scan-overlay').classList.remove('flex');
+      document.getElementById('camera-viz-bar').classList.remove('hidden');
+
+      if (!silent) {
+        updateStatusUI('Mode 3D Studio Aktif');
+        showToast('Beralih ke Mode 3D Studio');
+      }
+    }
+
+    function applyARTransform() {
+      if (!arState.isARMode) {
+        workstationGroup.scale.set(1, 1, 1);
+        workstationGroup.rotation.set(0, 0, 0);
+        workstationGroup.position.set(0, 0, 0);
+      } else {
+        const s = arState.targetScale * arState.userScaleMult;
+        workstationGroup.scale.set(s, s, s);
+        workstationGroup.rotation.set(0, THREE.MathUtils.degToRad(arState.userRotDeg), 0);
+        workstationGroup.position.set(-0.15 * s, 0, -0.15 * s);
+      }
+    }
+
+    function resetARGestureOffsets() {
+      arState.userScaleMult = 1.0;
+      arState.userRotDeg = 0;
+      arState.userOffsetX = 0;
+      arState.userOffsetY = 0;
+      arState.userOffsetZ = 0;
+      arState.userTiltOffset = 0;
+      document.getElementById('ar-scale-slider').value = '1.0';
+      document.getElementById('ar-scale-val').textContent = '1.0x';
+      document.getElementById('ar-rot-slider').value = '0';
+      document.getElementById('ar-rot-val').textContent = '0°';
+      applyARTransform();
+    }
+
+    // =========================================================================
+    // 16. INTERAKSI SENTUH & MOUSE DI LAYAR AR (DRAG, PINCH, TWIST, & TAP RAYCAST)
+    // =========================================================================
+    const raycaster = new THREE.Raycaster();
+    const pointerNDC = new THREE.Vector2();
+
+    function handleCanvasTapInspect(clientX, clientY) {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointerNDC.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+
+      raycaster.setFromCamera(pointerNDC, camera);
+      const hits = raycaster.intersectObjects(workstationGroup.children, true);
+      if (hits.length === 0) return false;
+
+      let obj = hits[0].object;
+      while (obj) {
+        const matched = componentHotspots.find(
+          h => h.anchorObj === obj || obj === robotRoot || obj === conveyorGroup || obj === ctrlGroup
+        );
+        if (matched) {
+          openInspector(matched);
+          arMarkerBoundary.material.color.setHex(0x34d399);
+          setTimeout(() => arMarkerBoundary.material.color.setHex(0x38bdf8), 350);
+          return true;
+        }
+        obj = obj.parent;
+      }
+      return false;
+    }
+
+    const gestureState = {
+      isDragging: false,
+      movedDistance: 0,
+      lastX: 0,
+      lastY: 0,
+      initialPinchDist: 0,
+      initialScaleMult: 1.0,
+      initialTwistAngle: 0,
+      initialRotDeg: 0
+    };
+
+    const glCanvasEl = renderer.domElement;
+
+    glCanvasEl.addEventListener('touchstart', (e) => {
+      if (!arState.isARMode) return;
+      if (e.touches.length === 1) {
+        gestureState.isDragging = true;
+        gestureState.movedDistance = 0;
+        gestureState.lastX = e.touches[0].clientX;
+        gestureState.lastY = e.touches[0].clientY;
+      } else if (e.touches.length === 2) {
+        gestureState.isDragging = false;
+        const dx = e.touches[1].clientX - e.touches[0].clientX;
+        const dy = e.touches[1].clientY - e.touches[0].clientY;
+        gestureState.initialPinchDist = Math.hypot(dx, dy);
+        gestureState.initialScaleMult = arState.userScaleMult;
+        gestureState.initialTwistAngle = Math.atan2(dy, dx);
+        gestureState.initialRotDeg = arState.userRotDeg;
+      }
+    }, { passive: true });
+
+    glCanvasEl.addEventListener('touchmove', (e) => {
+      if (!arState.isARMode) return;
+      if (e.touches.length === 1 && gestureState.isDragging) {
+        const dx = e.touches[0].clientX - gestureState.lastX;
+        const dy = e.touches[0].clientY - gestureState.lastY;
+        gestureState.movedDistance += Math.hypot(dx, dy);
+        gestureState.lastX = e.touches[0].clientX;
+        gestureState.lastY = e.touches[0].clientY;
+
+        arState.userOffsetX += dx * 0.0022;
+        arState.userOffsetY -= dy * 0.0022;
+      } else if (e.touches.length === 2 && gestureState.initialPinchDist > 10) {
+        const dx = e.touches[1].clientX - e.touches[0].clientX;
+        const dy = e.touches[1].clientY - e.touches[0].clientY;
+        const currDist = Math.hypot(dx, dy);
+        const ratio = currDist / gestureState.initialPinchDist;
+
+        arState.userScaleMult = THREE.MathUtils.clamp(gestureState.initialScaleMult * ratio, 0.4, 2.0);
+        document.getElementById('ar-scale-slider').value = arState.userScaleMult.toFixed(2);
+        document.getElementById('ar-scale-val').textContent = `${arState.userScaleMult.toFixed(1)}x`;
+
+        const currAngle = Math.atan2(dy, dx);
+        const deltaDeg = THREE.MathUtils.radToDeg(currAngle - gestureState.initialTwistAngle);
+        let newRot = gestureState.initialRotDeg + deltaDeg;
+        if (newRot > 180) newRot -= 360;
+        if (newRot < -180) newRot += 360;
+        arState.userRotDeg = newRot;
+        document.getElementById('ar-rot-slider').value = Math.round(newRot);
+        document.getElementById('ar-rot-val').textContent = `${Math.round(newRot)}°`;
+
+        applyARTransform();
+      }
+    }, { passive: true });
+
+    glCanvasEl.addEventListener('touchend', (e) => {
+      if (!arState.isARMode) return;
+      if (gestureState.isDragging && gestureState.movedDistance < 10 && e.changedTouches.length === 1) {
+        handleCanvasTapInspect(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+      }
+      gestureState.isDragging = false;
+    });
+
+    glCanvasEl.addEventListener('mousedown', (e) => {
+      if (!arState.isARMode) return;
+      gestureState.isDragging = true;
+      gestureState.movedDistance = 0;
+      gestureState.lastX = e.clientX;
+      gestureState.lastY = e.clientY;
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!arState.isARMode || !gestureState.isDragging) return;
+      const dx = e.clientX - gestureState.lastX;
+      const dy = e.clientY - gestureState.lastY;
+      gestureState.movedDistance += Math.hypot(dx, dy);
+      gestureState.lastX = e.clientX;
+      gestureState.lastY = e.clientY;
+
+      if (e.shiftKey) {
+        let newRot = arState.userRotDeg + dx * 0.5;
+        if (newRot > 180) newRot -= 360;
+        if (newRot < -180) newRot += 360;
+        arState.userRotDeg = newRot;
+        document.getElementById('ar-rot-slider').value = Math.round(newRot);
+        document.getElementById('ar-rot-val').textContent = `${Math.round(newRot)}°`;
+        applyARTransform();
+      } else {
+        arState.userOffsetX += dx * 0.0022;
+        arState.userOffsetY -= dy * 0.0022;
+      }
+    });
+
+    window.addEventListener('mouseup', (e) => {
+      if (!arState.isARMode || !gestureState.isDragging) return;
+      if (gestureState.movedDistance < 8) {
+        handleCanvasTapInspect(e.clientX, e.clientY);
+      }
+      gestureState.isDragging = false;
+    });
+
+    glCanvasEl.addEventListener('wheel', (e) => {
+      if (!arState.isARMode) return;
+      e.preventDefault();
+      arState.userScaleMult = THREE.MathUtils.clamp(arState.userScaleMult - e.deltaY * 0.0008, 0.4, 2.0);
+      document.getElementById('ar-scale-slider').value = arState.userScaleMult.toFixed(2);
+      document.getElementById('ar-scale-val').textContent = `${arState.userScaleMult.toFixed(1)}x`;
+      applyARTransform();
+    }, { passive: false });
+
+    // Detektor Marker Fiducial HIRO Ketat (Connected Component + Pola Grid 5x5 "H")
+    function detectHiroMarkerInFrame() {
+      const vw = visionCanvas.width;
+      const vh = visionCanvas.height;
+      visionCtx.drawImage(arVideo, 0, 0, vw, vh);
+      const imgData = visionCtx.getImageData(0, 0, vw, vh).data;
+
+      const totalPx = vw * vh;
+      const lum = new Uint8Array(totalPx);
+      let sumLum = 0;
+      for (let i = 0, p = 0; i < imgData.length; i += 4, p++) {
+        const y = (imgData[i] * 77 + imgData[i + 1] * 150 + imgData[i + 2] * 29) >> 8;
+        lum[p] = y;
+        sumLum += y;
+      }
+
+      // Ambang gelap yang ketat agar bayangan ruangan/pakaian tidak dianggap hitam pekat marker
+      const meanLum = sumLum / totalPx;
+      const darkThresh = Math.max(35, Math.min(115, meanLum * 0.58));
+      const brightThresh = Math.max(115, Math.min(220, meanLum * 1.12));
+
+      // Connected-Component Flood Fill mencari komponen piksel gelap terisolasi berbentuk persegi
+      const visited = new Uint8Array(totalPx);
+      const queue = new Int32Array(totalPx);
+      let bestCandidate = null;
+      let bestScore = -1;
+
+      for (let sy = 6; sy < vh - 6; sy += 2) {
+        for (let sx = 6; sx < vw - 6; sx += 2) {
+          const startIdx = sy * vw + sx;
+          if (visited[startIdx] || lum[startIdx] >= darkThresh) continue;
+
+          let head = 0;
+          let tail = 0;
+          queue[tail++] = startIdx;
+          visited[startIdx] = 1;
+
+          let minX = sx, maxX = sx, minY = sy, maxY = sy;
+          let count = 0;
+
+          while (head < tail) {
+            const curr = queue[head++];
+            const cx = curr % vw;
+            const cy = (curr / vw) | 0;
+            count++;
+
+            if (cx < minX) minX = cx;
+            if (cx > maxX) maxX = cx;
+            if (cy < minY) minY = cy;
+            if (cy > maxY) maxY = cy;
+
+            // Cek 4 tetangga
+            if (cx > 1 && !visited[curr - 1] && lum[curr - 1] < darkThresh) {
+              visited[curr - 1] = 1;
+              queue[tail++] = curr - 1;
+            }
+            if (cx < vw - 2 && !visited[curr + 1] && lum[curr + 1] < darkThresh) {
+              visited[curr + 1] = 1;
+              queue[tail++] = curr + 1;
+            }
+            if (cy > 1 && !visited[curr - vw] && lum[curr - vw] < darkThresh) {
+              visited[curr - vw] = 1;
+              queue[tail++] = curr - vw;
+            }
+            if (cy < vh - 2 && !visited[curr + vw] && lum[curr + vw] < darkThresh) {
+              visited[curr + vw] = 1;
+              queue[tail++] = curr + vw;
+            }
+          }
+
+          const boxW = maxX - minX + 1;
+          const boxH = maxY - minY + 1;
+
+          // 1. Ukuran & rasio persegi bingkai hitam marker
+          if (boxW < 24 || boxH < 24 || boxW > vw * 0.78 || boxH > vh * 0.85) continue;
+          const aspect = boxW / boxH;
+          if (aspect < 0.74 || aspect > 1.35) continue;
+
+          // 2. Bingkai hitam berlubang di tengah (fill ratio antara 38% - 74%)
+          const boxArea = boxW * boxH;
+          const fillRatio = count / boxArea;
+          if (fillRatio < 0.38 || fillRatio > 0.74) continue;
+
+          // 3. Wajib dikelilingi margin putih terang di luar keempat sisi bingkai hitam
+          const padOut = Math.max(3, Math.floor(Math.min(boxW, boxH) * 0.08));
+          const outTopY = Math.max(0, minY - padOut);
+          const outBotY = Math.min(vh - 1, maxY + padOut);
+          const outLeftX = Math.max(0, minX - padOut);
+          const outRightX = Math.min(vw - 1, maxX + padOut);
+          const midX = (minX + maxX) >> 1;
+          const midY = (minY + maxY) >> 1;
+
+          const outerBright =
+            (lum[outTopY * vw + midX] > brightThresh ? 1 : 0) +
+            (lum[outBotY * vw + midX] > brightThresh ? 1 : 0) +
+            (lum[midY * vw + outLeftX] > brightThresh ? 1 : 0) +
+            (lum[midY * vw + outRightX] > brightThresh ? 1 : 0);
+          if (outerBright < 3) continue;
+
+          // 4. Verifikasi pola interior huruf "H" di dalam bingkai (grid 5x5 sel dalam)
+          const innerLeft = minX + boxW * 0.22;
+          const innerTop = minY + boxH * 0.22;
+          const innerW = boxW * 0.56;
+          const innerH = boxH * 0.56;
+
+          const sampleCellLum = (gx, gy) => {
+            const px = Math.min(vw - 1, Math.max(0, Math.round(innerLeft + ((gx + 0.5) / 5) * innerW)));
+            const py = Math.min(vh - 1, Math.max(0, Math.round(innerTop + ((gy + 0.5) / 5) * innerH)));
+            return lum[py * vw + px];
+          };
+
+          // Pola H pada grid 5x5:
+          // Kolom 1 & 3 gelap vertikal, tengah (2,2) gelap, atas-tengah (2,0) & bawah-tengah (2,4) terang
+          const cCenter = sampleCellLum(2, 2);
+          const cTopMid = sampleCellLum(2, 0);
+          const cBotMid = sampleCellLum(2, 4);
+          const cLeftCol = (sampleCellLum(1, 1) + sampleCellLum(1, 2) + sampleCellLum(1, 3)) / 3;
+          const cRightCol = (sampleCellLum(3, 1) + sampleCellLum(3, 2) + sampleCellLum(3, 3)) / 3;
+
+          const hasDarkH = cCenter < darkThresh * 1.18 && cLeftCol < darkThresh * 1.18 && cRightCol < darkThresh * 1.18;
+          const hasWhiteGap = cTopMid > brightThresh * 0.9 && cBotMid > brightThresh * 0.9;
+
+          if (hasDarkH && hasWhiteGap) {
+            const score = (cTopMid + cBotMid) - (cCenter + cLeftCol + cRightCol);
+            if (score > bestScore) {
+              bestScore = score;
+              bestCandidate = {
+                cx: (minX + maxX) / (2 * vw),
+                cy: (minY + maxY) / (2 * vh),
+                sizeNorm: Math.max(boxW / vw, boxH / vh)
+              };
+            }
+          }
+        }
+      }
+
+      return bestCandidate;
+    }
+
+    function updateARTrackingFrame() {
+      if (!arState.isARMode) return;
+
+      arMarkerBoundary.material.opacity = 0.35 + Math.sin(performance.now() * 0.004) * 0.15;
+
+      if (arVideo.readyState >= arVideo.HAVE_CURRENT_DATA) {
+        const hit = detectHiroMarkerInFrame();
+        if (hit) {
+          arState.lostFrames = 0;
+          arState.detectedStreak++;
+
+          // Butuh minimal 3 frame berturut-turut valid agar tidak muncul karena noise sekilas
+          if (!arState.isMarkerVisible && arState.detectedStreak >= 3) {
+            arState.isMarkerVisible = true;
+            arMarkerAnchor.visible = true;
+            setARDetectedUI(true);
+            updateStatusUI('Marker AR Terdeteksi — Geser/Cubit layar untuk atur posisi');
+          }
+
+          if (arState.isMarkerVisible) {
+            const depthZ = THREE.MathUtils.clamp(-1.05 / Math.max(0.14, hit.sizeNorm), -4.2, -1.5) + arState.userOffsetZ;
+            const halfH = Math.abs(depthZ) * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+            const halfW = halfH * camera.aspect;
+
+            const worldX = (hit.cx - 0.5) * 2 * halfW + arState.userOffsetX;
+            const worldY = -(hit.cy - 0.5) * 2 * halfH - 0.18 + arState.userOffsetY;
+
+            arState.targetPos.set(worldX, worldY, depthZ);
+            arState.targetScale = THREE.MathUtils.clamp(hit.sizeNorm * 1.45, 0.28, 0.72);
+
+            arMarkerAnchor.position.lerp(arState.targetPos, 0.25);
+            arMarkerAnchor.rotation.x += ((0.48 + arState.userTiltOffset) - arMarkerAnchor.rotation.x) * 0.2;
+            applyARTransform();
+          }
+        } else {
+          arState.detectedStreak = 0;
+          arState.lostFrames++;
+          if (arState.isMarkerVisible && arState.lostFrames > 8) {
+            arState.isMarkerVisible = false;
+            arMarkerAnchor.visible = false;
+            setARDetectedUI(false);
+            updateStatusUI('Kamera AR Aktif — Arahkan ke Marker HIRO');
+          }
+        }
+      }
+    }
+
+    // =========================================================================
+    // 17. RENDER LOOP UTAMA (60 FPS)
+    // =========================================================================
+    let lastTimestamp = performance.now();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const now = performance.now();
+      const dt = Math.min(0.05, (now - lastTimestamp) / 1000);
+      lastTimestamp = now;
+
+      stepSimulation(dt);
+      updateARTrackingFrame();
+
+      if (!arState.isARMode) {
+        controls.update();
+      }
+      updateHotspotLabels2D();
+      renderer.render(scene, camera);
+    }
+
+    // =========================================================================
+    // 18. EVENT LISTENERS UI, VISUALISASI, SCREENSHOT PNG & RESET
+    // =========================================================================
+    document.getElementById('btn-mode-ar').addEventListener('click', () => {
+      enableARMode();
+    });
+    document.getElementById('btn-mode-studio').addEventListener('click', () => {
+      disableARMode(false);
+    });
+    document.getElementById('btn-open-marker-modal').addEventListener('click', () => {
+      document.getElementById('marker-modal').classList.remove('hidden');
+    });
+    document.getElementById('btn-close-marker-modal').addEventListener('click', () => {
+      document.getElementById('marker-modal').classList.add('hidden');
+    });
+    document.getElementById('btn-activate-ar-from-modal').addEventListener('click', () => {
+      document.getElementById('marker-modal').classList.add('hidden');
+      enableARMode();
+    });
+    document.getElementById('btn-download-marker').addEventListener('click', () => {
+      const c = document.getElementById('marker-preview-canvas');
+      const link = document.createElement('a');
+      link.download = 'Marker-WebAR-HIRO-Pick-Place.png';
+      link.href = c.toDataURL('image/png');
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      showToast('Kartu Marker AR (HIRO) berhasil diunduh!');
+    });
+
+    document.getElementById('ar-scale-slider').addEventListener('input', (e) => {
+      arState.userScaleMult = parseFloat(e.target.value);
+      document.getElementById('ar-scale-val').textContent = `${arState.userScaleMult.toFixed(1)}x`;
+      applyARTransform();
+    });
+
+    document.getElementById('ar-rot-slider').addEventListener('input', (e) => {
+      arState.userRotDeg = parseFloat(e.target.value);
+      document.getElementById('ar-rot-val').textContent = `${Math.round(arState.userRotDeg)}°`;
+      applyARTransform();
+    });
+
+    document.getElementById('btn-ar-reset-pose').addEventListener('click', () => {
+      resetARGestureOffsets();
+      showToast('Posisi, skala & rotasi AR dikembalikan ke tengah');
+    });
+
+    // Navigasi Tab
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach(b => {
+          b.classList.remove('bg-blue-600', 'text-white');
+          b.classList.add('text-slate-300');
+        });
+        btn.classList.add('bg-blue-600', 'text-white');
+        btn.classList.remove('text-slate-300');
+
+        const targetId = btn.dataset.tab;
+        document.querySelectorAll('.tab-content').forEach(tc => tc.classList.add('hidden'));
+        document.getElementById(targetId).classList.remove('hidden');
+      });
+    });
+
+    // Toggle Label 3D, Work Envelope, TCP Trail
+    document.getElementById('toggle-labels-btn').addEventListener('click', (e) => {
+      labelsVisible = !labelsVisible;
+      e.currentTarget.className = labelsVisible
+        ? 'px-2 py-1 rounded-lg text-[11px] font-semibold bg-cyan-600/80 text-white border border-cyan-400/40 transition shrink-0'
+        : 'px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:bg-white/10 transition shrink-0';
+    });
+
+    document.getElementById('toggle-envelope-btn').addEventListener('click', (e) => {
+      workEnvelopeMesh.visible = !workEnvelopeMesh.visible;
+      e.currentTarget.className = workEnvelopeMesh.visible
+        ? 'px-2 py-1 rounded-lg text-[11px] font-semibold bg-blue-600 text-white transition shrink-0'
+        : 'px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:bg-white/10 transition shrink-0';
+      if (workEnvelopeMesh.visible) showToast('Work Envelope (Kubah Jangkauan Robot) aktif');
+    });
+
+    document.getElementById('toggle-trail-btn').addEventListener('click', (e) => {
+      const nextState = !trailLine.visible;
+      trailLine.visible = nextState;
+      tcpAxesHelper.visible = nextState;
+      if (nextState) trailPointsList = [];
+      e.currentTarget.className = nextState
+        ? 'px-2 py-1 rounded-lg text-[11px] font-semibold bg-blue-600 text-white transition shrink-0'
+        : 'px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:bg-white/10 transition shrink-0';
+      if (nextState) showToast('Jejak lintasan TCP & Sumbu XYZ aktif');
+    });
+
+    // Toggle Panel Kanan
+    const controlPanel = document.getElementById('control-panel');
+    const togglePanelBtn = document.getElementById('toggle-panel-btn');
+    let isPanelOpen = true;
+    togglePanelBtn.addEventListener('click', () => {
+      isPanelOpen = !isPanelOpen;
+      if (isPanelOpen) {
+        controlPanel.classList.remove('translate-x-[120%]', 'opacity-0', 'pointer-events-none');
+        document.getElementById('panel-icon-open').classList.add('hidden');
+        document.getElementById('panel-icon-close').classList.remove('hidden');
+      } else {
+        controlPanel.classList.add('translate-x-[120%]', 'opacity-0', 'pointer-events-none');
+        document.getElementById('panel-icon-open').classList.remove('hidden');
+        document.getElementById('panel-icon-close').classList.add('hidden');
+      }
+    });
+
+    // Play / Pause
+    const btnPlayPause = document.getElementById('btn-play-pause');
+    btnPlayPause.addEventListener('click', () => {
+      appState.isPlaying = !appState.isPlaying;
+      const iconPause = document.getElementById('icon-pause');
+      const iconPlay = document.getElementById('icon-play');
+      const textPP = document.getElementById('text-play-pause');
+
+      if (appState.isPlaying) {
+        iconPause.classList.remove('hidden');
+        iconPlay.classList.add('hidden');
+        textPP.textContent = 'Jeda';
+        btnPlayPause.className = 'flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-lg shadow-emerald-950/40 transition active:scale-95';
+        updateStackLight(appState.mode === 'manual' ? 'manual' : 'run');
+      } else {
+        iconPause.classList.add('hidden');
+        iconPlay.classList.remove('hidden');
+        textPP.textContent = 'Lanjut';
+        btnPlayPause.className = 'flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold shadow-lg shadow-amber-950/40 transition active:scale-95';
+        updateStackLight('pause');
+      }
+    });
+
+    // Kecepatan
+    document.querySelectorAll('.speed-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        appState.speed = parseFloat(btn.dataset.speed);
+        document.querySelectorAll('.speed-btn').forEach(b => {
+          b.classList.remove('bg-blue-600', 'text-white');
+          b.classList.add('text-slate-400');
+        });
+        btn.classList.add('bg-blue-600', 'text-white');
+        btn.classList.remove('text-slate-400');
+      });
+    });
+
+    // Preset Kamera
+    document.querySelectorAll('.cam-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.cam-btn').forEach(b => {
+          b.classList.remove('bg-blue-600', 'text-white');
+          b.classList.add('text-slate-300');
+        });
+        btn.classList.add('bg-blue-600', 'text-white');
+        btn.classList.remove('text-slate-300');
+        focusCameraPreset(btn.dataset.cam);
+      });
+    });
+
+    // Mode Kendali (Auto / Step-by-Step / Manual FK)
+    const modeAutoBtn = document.getElementById('mode-auto-btn');
+    const modeStepBtn = document.getElementById('mode-step-btn');
+    const modeManualBtn = document.getElementById('mode-manual-btn');
+    const stepBox = document.getElementById('step-by-step-box');
+
+    function setControlMode(newMode) {
+      appState.mode = newMode;
+      const badge = document.getElementById('sim-badge');
+      const modeLbl = document.getElementById('sim-mode-label');
+
+      [modeAutoBtn, modeStepBtn, modeManualBtn].forEach(b => {
+        b.className = 'p-2 rounded-xl border border-white/10 bg-slate-800/60 hover:bg-slate-800 text-slate-300 text-[11px] font-semibold text-center transition';
+      });
+      stepBox.classList.add('hidden');
+
+      if (newMode === 'auto') {
+        modeAutoBtn.className = 'p-2 rounded-xl border border-blue-500 bg-blue-600/25 text-white text-[11px] font-semibold text-center transition';
+        modeLbl.textContent = 'AUTO';
+        badge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30';
+        updateStackLight('run');
+      } else if (newMode === 'step') {
+        modeStepBtn.className = 'p-2 rounded-xl border border-indigo-500 bg-indigo-600/25 text-white text-[11px] font-semibold text-center transition';
+        stepBox.classList.remove('hidden');
+        modeLbl.textContent = 'STEP';
+        badge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-400/30';
+        appState.autoPhase = 'FEED_CONVEYOR';
+        appState.currentStepTarget = 0;
+        updateStatusUI('Mode Step-by-Step aktif — Pilih Tahap 1 hingga 5');
+        updateStackLight('run');
+      } else {
+        modeManualBtn.className = 'p-2 rounded-xl border border-amber-500 bg-amber-600/25 text-white text-[11px] font-semibold text-center transition';
+        modeLbl.textContent = 'MANUAL FK';
+        badge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-400/30';
+        updateStatusUI('Kendali Sendi Manual (Forward Kinematics) Aktif');
+        updateStackLight('manual');
+      }
+    }
+
+    modeAutoBtn.addEventListener('click', () => setControlMode('auto'));
+    modeStepBtn.addEventListener('click', () => setControlMode('step'));
+    modeManualBtn.addEventListener('click', () => setControlMode('manual'));
+
+    document.querySelectorAll('.step-exec-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const stepNum = parseInt(btn.dataset.step, 10);
+        appState.currentStepTarget = stepNum;
+        document.getElementById('step-badge').textContent = `Tahap ${stepNum}/5`;
+
+        if (stepNum === 1) {
+          appState.autoPhase = 'FEED_CONVEYOR';
+          if (activeWorkpieces.length === 0) spawnWorkpieceOnConveyor();
+        } else if (stepNum === 2) {
+          appState.autoPhase = 'APPROACH_PICK';
+        } else if (stepNum === 3) {
+          appState.autoPhase = 'GRIP_OBJECT';
+          appState.phaseTimer = 0;
+        } else if (stepNum === 4) {
+          appState.autoPhase = 'LIFT_OBJECT';
+        } else if (stepNum === 5) {
+          appState.autoPhase = 'DESCEND_PLACE';
+        }
+      });
+    });
+
+    // Slider Joint Space
+    const jointSliders = [
+      { id: 'slider-j1', valId: 'val-j1', key: 'j1', isDeg: true },
+      { id: 'slider-j2', valId: 'val-j2', key: 'j2', isDeg: true },
+      { id: 'slider-j3', valId: 'val-j3', key: 'j3', isDeg: true },
+      { id: 'slider-j4', valId: 'val-j4', key: 'j4', isDeg: true },
+      { id: 'slider-j5', valId: 'val-j5', key: 'j5', isDeg: true },
+      { id: 'slider-grip', valId: 'val-grip', key: 'grip', isDeg: false }
+    ];
+
+    function syncSlidersFromJoints() {
+      jointSliders.forEach(item => {
+        const el = document.getElementById(item.id);
+        const lbl = document.getElementById(item.valId);
+        if (!el || !lbl) return;
+        if (item.isDeg) {
+          const deg = Math.round(THREE.MathUtils.radToDeg(joints[item.key]));
+          el.value = deg;
+          lbl.textContent = `${deg}°`;
+        } else {
+          const pct = Math.round(joints.grip * 100);
+          el.value = pct;
+          lbl.textContent = `${pct}%`;
+        }
+      });
+    }
+
+    jointSliders.forEach(item => {
+      const el = document.getElementById(item.id);
+      const lbl = document.getElementById(item.valId);
+      el.addEventListener('input', () => {
+        if (appState.mode !== 'manual') setControlMode('manual');
+        const val = parseFloat(el.value);
+        if (item.isDeg) {
+          targetJoints[item.key] = THREE.MathUtils.degToRad(val);
+          lbl.textContent = `${Math.round(val)}°`;
+        } else {
+          targetJoints.grip = val / 100;
+          lbl.textContent = `${Math.round(val)}%`;
+        }
+      });
+    });
+
+    document.getElementById('btn-home-pose').addEventListener('click', () => {
+      setControlMode('manual');
+      Object.assign(targetJoints, HOME_POSE);
+      showToast('Lengan robot kembali ke Posisi Home');
+    });
+
+    document.getElementById('btn-manual-conveyor').addEventListener('click', (e) => {
+      appState.conveyorRunning = !appState.conveyorRunning;
+      e.currentTarget.textContent = appState.conveyorRunning ? '⏯️ Konveyor: Jalan' : '⏸️ Konveyor: Berhenti';
+    });
+
+    document.getElementById('btn-grip-toggle').addEventListener('click', (e) => {
+      if (appState.mode !== 'manual') setControlMode('manual');
+      const isCurrentlyOpen = targetJoints.grip > 0.5;
+      if (isCurrentlyOpen) {
+        targetJoints.grip = 0.08;
+        e.currentTarget.textContent = '🤏 Gripper: Tutup';
+        if (!heldWorkpiece) {
+          const tcpWorld = new THREE.Vector3();
+          tcpMarker.getWorldPosition(tcpWorld);
+          for (let i = 0; i < activeWorkpieces.length; i++) {
+            const wp = activeWorkpieces[i];
+            const wpWorld = new THREE.Vector3();
+            wp.getWorldPosition(wpWorld);
+            if (wpWorld.distanceTo(tcpWorld) < 0.22) {
+              activeWorkpieces.splice(i, 1);
+              heldWorkpiece = wp;
+              tcpMarker.add(heldWorkpiece);
+              heldWorkpiece.position.set(0, 0, 0);
+              showToast('Objek berhasil dicengkeram!');
+              break;
+            }
+          }
+        }
+      } else {
+        targetJoints.grip = 1.0;
+        e.currentTarget.textContent = '🤏 Gripper: Buka';
+        if (heldWorkpiece) {
+          const worldPos = new THREE.Vector3();
+          heldWorkpiece.getWorldPosition(worldPos);
+          tcpMarker.remove(heldWorkpiece);
+          workstationGroup.add(heldWorkpiece);
+          workstationGroup.worldToLocal(worldPos);
+          heldWorkpiece.position.copy(worldPos);
+          heldWorkpiece.rotation.set(0, 0, 0);
+          placedWorkpieces.push(heldWorkpiece);
+          heldWorkpiece = null;
+          showToast('Objek dilepaskan!');
+        }
+      }
+    });
+
+    document.getElementById('btn-spawn-item').addEventListener('click', () => {
+      if (spawnWorkpieceOnConveyor()) showToast('Objek kerja baru ditambahkan ke konveyor');
+      else showToast('Area awal konveyor masih terisi');
+    });
+
+    document.getElementById('btn-clear-tray').addEventListener('click', () => {
+      clearTray();
+      showToast('Tray penampung dikosongkan');
+    });
+
+    // Lingkungan & Tema
+    document.querySelectorAll('.env-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.env-btn').forEach(b => {
+          b.classList.remove('border-blue-500', 'bg-blue-600/25', 'text-white');
+          b.classList.add('border-white/10', 'bg-slate-800/70', 'text-slate-300');
+        });
+        btn.classList.add('border-blue-500', 'bg-blue-600/25', 'text-white');
+        btn.classList.remove('border-white/10', 'bg-slate-800/70', 'text-slate-300');
+
+        const env = btn.dataset.env;
+        if (env === 'studio') {
+          if (!arState.isARMode) {
+            scene.background = new THREE.Color(0xe9ecf0);
+            scene.fog = new THREE.FogExp2(0xe9ecf0, 0.022);
+          }
+          floorMat.map = null;
+          floorMat.color.setHex(0xe6e9ef);
+          floorMat.roughness = 0.42;
+          hazardGroup.visible = false;
+        } else if (env === 'factory') {
+          if (!arState.isARMode) {
+            scene.background = new THREE.Color(0xcbd5e1);
+            scene.fog = new THREE.FogExp2(0xcbd5e1, 0.025);
+          }
+          floorMat.map = epoxyTex;
+          floorMat.color.setHex(0x94a3b8);
+          floorMat.roughness = 0.35;
+          hazardGroup.visible = !arState.isARMode;
+        } else if (env === 'cleanroom') {
+          if (!arState.isARMode) {
+            scene.background = new THREE.Color(0xf1f5f9);
+            scene.fog = new THREE.FogExp2(0xf1f5f9, 0.018);
+          }
+          floorMat.map = null;
+          floorMat.color.setHex(0xf8fafc);
+          floorMat.roughness = 0.25;
+          hazardGroup.visible = false;
+        }
+        floorMat.needsUpdate = true;
+      });
+    });
+
+    document.querySelectorAll('.theme-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.theme-btn').forEach(b => {
+          b.classList.remove('border-blue-500', 'bg-slate-800', 'text-white');
+          b.classList.add('border-white/10', 'bg-slate-800/60', 'text-slate-300');
+        });
+        btn.classList.add('border-blue-500', 'bg-slate-800', 'text-white');
+        btn.classList.remove('border-white/10', 'bg-slate-800/60', 'text-slate-300');
+
+        const t = btn.dataset.theme;
+        if (t === 'silver-blue') {
+          materials.robotBody.color.setHex(0xd8dee6);
+          materials.robotAccent.color.setHex(0x1d63dc);
+        } else if (t === 'kuka-orange') {
+          materials.robotBody.color.setHex(0xf1f5f9);
+          materials.robotAccent.color.setHex(0xf97316);
+        } else if (t === 'fanuc-yellow') {
+          materials.robotBody.color.setHex(0xfacc15);
+          materials.robotAccent.color.setHex(0x18181b);
+        }
+      });
+    });
+
+    document.getElementById('select-workpiece').addEventListener('change', (e) => {
+      workpieceType = e.target.value;
+      if (!heldWorkpiece) {
+        while (activeWorkpieces.length > 0) workstationGroup.remove(activeWorkpieces.pop());
+        spawnWorkpieceOnConveyor();
+      }
+      showToast('Jenis objek kerja diperbarui');
+    });
+
+    document.getElementById('chk-fence').addEventListener('change', (e) => {
+      fenceGroup.visible = e.target.checked;
+    });
+    document.getElementById('chk-stacklight').addEventListener('change', (e) => {
+      stackLightGroup.visible = e.target.checked;
+    });
+    document.getElementById('chk-furniture').addEventListener('change', (e) => {
+      furnitureGroup.visible = e.target.checked;
+    });
+    document.getElementById('chk-cables').addEventListener('change', (e) => {
+      cablesGroup.visible = e.target.checked;
+    });
+
+    // =========================================================================
+    // 19. SCREENSHOT PNG (GABUNGAN VIDEO AR + RENDER 3D) & RESET SISTEM PENUH
+    // =========================================================================
+    document.getElementById('btn-screenshot').addEventListener('click', () => {
+      try {
+        renderer.render(scene, camera);
+
+        const outCanvas = document.createElement('canvas');
+        outCanvas.width = renderer.domElement.width;
+        outCanvas.height = renderer.domElement.height;
+        const outCtx = outCanvas.getContext('2d');
+
+        if (arState.isARMode && arVideo.readyState >= arVideo.HAVE_CURRENT_DATA) {
+          const vw = arVideo.videoWidth;
+          const vh = arVideo.videoHeight;
+          const cw = outCanvas.width;
+          const ch = outCanvas.height;
+          const videoAspect = vw / vh;
+          const canvasAspect = cw / ch;
+
+          let sx = 0, sy = 0, sw = vw, sh = vh;
+          if (videoAspect > canvasAspect) {
+            sw = vh * canvasAspect;
+            sx = (vw - sw) / 2;
+          } else {
+            sh = vw / canvasAspect;
+            sy = (vh - sh) / 2;
+          }
+          outCtx.drawImage(arVideo, sx, sy, sw, sh, 0, 0, cw, ch);
+        }
+
+        outCtx.drawImage(renderer.domElement, 0, 0);
+
+        const dataURL = outCanvas.toDataURL('image/png');
+        const link = document.createElement('a');
+        const ts = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+        link.download = `WebAR-Robotic-Pick-Place-${ts}.png`;
+        link.href = dataURL;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        showToast('Screenshot PNG berhasil disimpan!');
+      } catch (err) {
+        console.error('Gagal mengambil screenshot:', err);
+        showToast('Gagal menyimpan screenshot PNG');
+      }
+    });
+
+    document.getElementById('btn-reset').addEventListener('click', () => {
+      if (heldWorkpiece) {
+        tcpMarker.remove(heldWorkpiece);
+        workstationGroup.remove(heldWorkpiece);
+        heldWorkpiece = null;
+      }
+      while (activeWorkpieces.length > 0) workstationGroup.remove(activeWorkpieces.pop());
+      clearTray();
+
+      appState.cycleCount = 0;
+      appState.autoPhase = 'FEED_CONVEYOR';
+      appState.phaseTimer = 0;
+      appState.speed = 1.0;
+      appState.isPlaying = true;
+      document.getElementById('cycle-counter').textContent = '0';
+
+      document.querySelectorAll('.speed-btn').forEach(b => {
+        b.classList.remove('bg-blue-600', 'text-white');
+        b.classList.add('text-slate-400');
+        if (b.dataset.speed === '1') {
+          b.classList.add('bg-blue-600', 'text-white');
+          b.classList.remove('text-slate-400');
+        }
+      });
+
+      document.getElementById('icon-pause').classList.remove('hidden');
+      document.getElementById('icon-play').classList.add('hidden');
+      document.getElementById('text-play-pause').textContent = 'Jeda';
+      btnPlayPause.className = 'flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-lg shadow-emerald-950/40 transition active:scale-95';
+
+      trailPointsList = [];
+      setControlMode('auto');
+      Object.assign(joints, HOME_POSE);
+      Object.assign(targetJoints, HOME_POSE);
+      applyJointsToModel();
+      spawnWorkpieceOnConveyor();
+
+      resetARGestureOffsets();
+
+      if (!arState.isARMode) {
+        focusCameraPreset('iso');
+      }
+      showToast('Simulasi pembelajaran direset ke kondisi awal');
+    });
+
+    let toastTimeout = null;
+    function showToast(msg) {
+      const toast = document.getElementById('toast');
+      document.getElementById('toast-msg').textContent = msg;
+      toast.classList.remove('opacity-0', '-translate-y-2');
+      toast.classList.add('opacity-100', 'translate-y-0');
+      if (toastTimeout) clearTimeout(toastTimeout);
+      toastTimeout = setTimeout(() => {
+        toast.classList.remove('opacity-100', 'translate-y-0');
+        toast.classList.add('opacity-0', '-translate-y-2');
+      }, 2400);
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    });
+
+    // =========================================================================
+    // 20. MULAI LOOP ANIMASI SAAT WINDOW LOAD
+    // =========================================================================
+    window.onload = function () {
+      applyJointsToModel();
+      animate();
+    };
+  </script>
+</body>
+</html>
